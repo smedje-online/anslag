@@ -38,6 +38,12 @@ execution. There is no global user-defined project configuration in the MVP.
 defines what to run; execution requires
 [authorisation](cli.md#authorisation).
 
+ANS-04 implements schema 1 with the YAML organisation's `go.yaml.in/yaml/v4`.
+The loader uses the library's syntax tree for explicit schema validation and
+keeps an in-memory snapshot of the validated commands and the checksum of
+their exact source bytes. See the [verification guide](verification.md) for
+the dependency rationale and supported schema.
+
 Illustrative configuration:
 
 ```yaml
@@ -62,6 +68,11 @@ verification:
 Store evidence as files under `review/anslag/`, with separate directories for
 evidence and exports. Assign each verification run a unique identifier and
 preserve previous results. Use JSON manifests and detailed local logs.
+
+ANS-04 implements the per-run directory and per-command stream logs only.
+Manifest generation, working-tree identity and reuse below describe future
+work. The verification runner takes an already authorised command selection;
+the CLI handles approval and uses the same validated snapshot for execution.
 
 Evidence must capture or reference:
 
@@ -90,7 +101,7 @@ Dependency-aware selective invalidation is deferred.
 
 ## Open implementation details
 
-- Choice of YAML library, exact schema and defaults beyond the approved rules.
+- Configuration schema extensions beyond the ANS-04 implementation.
 - How repository and working tree identity are represented and compared,
   including how staged and unstaged content is captured.
 - Which environmental and dependency inputs must be tracked, how equivalence

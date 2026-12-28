@@ -2,13 +2,17 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
+	"strings"
 
 	"github.com/smedje-online/anslag/internal/gitrepo"
+	"github.com/smedje-online/anslag/internal/verification"
 )
 
 const (
@@ -21,6 +25,8 @@ const rootHelp = `Usage: anslag [--help] [--json] <command>
 Commands:
   version  Show the Anslag version.
   status   Show the status of a local Git working tree.
+  trust    Manage authorisation for project verification.
+  verify   Run authorised project verification commands.
 
 Run anslag <command> --help for more information.
 `
@@ -33,48 +39,99 @@ const versionHelp = `Usage: anslag version [--help] [--json]
 
 const statusHelp = `Usage: anslag status [--help] [--json] [--verbose]
 
-Show Git changes and whether anslag.yaml exists at the repository root.
+Show Git changes, configuration validation and verification authorisation.
 
   --help     Show this help.
   --json     Show the result as JSON.
   --verbose  Include the root and changed paths; show the full revision in text.
 `
 
+const trustHelp = `Usage: anslag trust [--help]
+       anslag trust (--list | --revoke) [--json]
+
+  --list    List locally recorded authorisations.
+  --revoke  Remove authorisation for the current repository.
+  --json    Show a list or revocation result as JSON.
+
+Without options, display and confirm the current configuration interactively.
+`
+
+const verifyHelp = `Usage: anslag verify [--only <id>] [--trust-once] [--json] [--verbose] [--help]
+
+Run authorised commands from anslag.yaml in configuration order.
+
+  --only <id>  Run only the check with the given ID.
+  --trust-once Explicitly authorise the current configuration for this run only.
+  --json       Show a JSON result without prompting or streaming command output.
+  --verbose    Stream command output in text mode; add execution details in JSON.
+`
+
 type invocation struct {
-	command string
-	json    bool
-	help    bool
-	verbose bool
+	command   string
+	json      bool
+	help      bool
+	verbose   bool
+	list      bool
+	revoke    bool
+	trustOnce bool
+	only      string
 }
 
 func parse(args []string) (invocation, string) {
 	inv := invocation{command: "anslag"}
-	// Identify the output mode even if an earlier argument is invalid.
-	for _, arg := range args {
-		switch arg {
-		case "--json":
-			inv.json = true
-		case "--help":
-			inv.help = true
-		case "--verbose":
-			inv.verbose = true
+	var problem string
+	setProblem := func(message string) {
+		if problem == "" {
+			problem = message
 		}
 	}
-
-	var problem string
-	for _, arg := range args {
+	onlySet := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		switch {
-		case arg == "--json" || arg == "--help" || arg == "--verbose":
-		case (arg == "version" || arg == "status") && inv.command == "anslag":
+		case arg == "--json":
+			inv.json = true
+		case arg == "--help":
+			inv.help = true
+		case arg == "--verbose":
+			inv.verbose = true
+		case arg == "--list":
+			inv.list = true
+		case arg == "--revoke":
+			inv.revoke = true
+		case arg == "--trust-once":
+			inv.trustOnce = true
+		case arg == "--only" || strings.HasPrefix(arg, "--only="):
+			if onlySet {
+				setProblem("--only can be supplied only once. Run anslag verify --help.")
+			}
+			onlySet = true
+			if arg != "--only" {
+				inv.only = strings.TrimPrefix(arg, "--only=")
+			} else if i+1 < len(args) && !strings.HasPrefix(args[i+1], "--") {
+				i++
+				inv.only = args[i]
+			}
+			if inv.only == "" {
+				setProblem("--only requires a verification ID. Run anslag verify --help.")
+			}
+		case (arg == "version" || arg == "status" || arg == "verify" || arg == "trust") && inv.command == "anslag":
 			inv.command = arg
 		default:
-			if problem == "" {
-				problem = "Unknown command or invalid argument. Run anslag --help or use the command's --help."
-			}
+			setProblem("Unknown command or invalid argument. Run anslag --help or use the command's --help.")
 		}
 	}
-	if problem == "" && inv.verbose && inv.command != "status" {
-		problem = "--verbose is only supported for status. Run anslag status --help."
+	switch {
+	case inv.verbose && inv.command != "status" && inv.command != "verify":
+		setProblem("--verbose is only supported for status and verify. Run anslag --help.")
+	case (onlySet || inv.trustOnce) && inv.command != "verify":
+		setProblem("--only and --trust-once are only supported for verify. Run anslag verify --help.")
+	case (inv.list || inv.revoke) && inv.command != "trust":
+		setProblem("--list and --revoke are only supported for trust. Run anslag trust --help.")
+	case inv.list && inv.revoke:
+		setProblem("--list and --revoke cannot be combined. Run anslag trust --help.")
+	case inv.command == "trust" && inv.json && !inv.help && !inv.list && !inv.revoke:
+		setProblem("Granting persistent trust requires an interactive text invocation. Run anslag trust --help.")
 	}
 	inv.help = inv.help || inv.command == "anslag"
 	return inv, problem
@@ -102,7 +159,28 @@ type versionResult struct {
 }
 
 func Run(args []string, stdout, stderr io.Writer) int {
+	return run(context.Background(), args, nil, stdout, stderr, false)
+}
+
+func RunTerminal(ctx context.Context, args []string, stdin, stdout, stderr *os.File) int {
+	return run(ctx, args, stdin, stdout, stderr, isTerminal(stdin) && isTerminal(stderr))
+}
+
+func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, interactive bool) int {
 	inv, problem := parse(args)
+	write := func(destination io.Writer, data []byte) error {
+		if file, ok := destination.(*os.File); ok && inv.command == "verify" && inv.verbose && !inv.json {
+			return verification.WriteFinalOutput(file, data)
+		}
+		n, err := destination.Write(data)
+		if n != len(data) && err == nil {
+			return io.ErrShortWrite
+		}
+		return err
+	}
+	diagnose := func(message string) {
+		_ = write(stderr, []byte("Error: "+message+"\n"))
+	}
 	out := result{SchemaVersion: schemaVersion, Command: inv.command}
 	switch {
 	case problem != "":
@@ -114,25 +192,25 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			text = statusHelp
 		case "version":
 			text = versionHelp
+		case "trust":
+			text = trustHelp
+		case "verify":
+			text = verifyHelp
 		}
 		out.Data = helpResult{text}
 	case inv.command == "version":
 		out.Data = versionResult{version}
 	case inv.command == "status":
-		status, err := gitrepo.Inspect()
-		switch {
-		case err != nil:
-			out.Error = statusError(err)
-		case inv.json && !inv.verbose:
-			out.Data = status.Summary
-		default:
-			out.Data = status
-		}
+		out.Data, out.Error = inspectStatus(inv)
+	case inv.command == "trust":
+		out.Data, out.Error = manageTrust(ctx, inv, stdin, stderr, interactive)
+	case inv.command == "verify":
+		out.Data, out.Error = verify(ctx, inv, stdin, stderr, interactive)
 	}
 
 	out.OK = out.Error == nil
-	if !out.OK && !inv.json {
-		fmt.Fprintln(stderr, "Error:", out.Error.Message)
+	if !out.OK && !inv.json && out.Data == nil {
+		diagnose(out.Error.Message)
 		return out.Error.ExitCode
 	}
 
@@ -141,7 +219,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		encoder := json.NewEncoder(&body)
 		encoder.SetEscapeHTML(false)
 		if err := encoder.Encode(out); err != nil {
-			fmt.Fprintln(stderr, "Error: Could not encode the JSON result.")
+			diagnose("Could not encode the JSON result.")
 			return 3
 		}
 	} else {
@@ -150,15 +228,24 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			body.WriteString(data.Help)
 		case versionResult:
 			fmt.Fprintln(&body, "anslag", data.Version)
-		case gitrepo.Status:
-			writeStatus(&body, data, inv.verbose)
+		default:
+			writeOperation(&body, data, inv.verbose)
 		}
 	}
-	if _, err := body.WriteTo(stdout); err != nil {
-		fmt.Fprintln(stderr, "Error: Could not write the result.")
+	report, _ := out.Data.(verification.Report)
+	if err := write(stdout, body.Bytes()); err != nil {
+		if report.LiveError == "" {
+			diagnose("Could not write the result.")
+		}
+		if report.Counts.Cancelled+report.Counts.Skipped != 0 && out.Error != nil && out.Error.ExitCode == 1 {
+			return 1
+		}
 		return 3
 	}
 	if out.Error != nil {
+		if !inv.json && report.LiveError == "" {
+			diagnose(out.Error.Message)
+		}
 		return out.Error.ExitCode
 	}
 	return 0
@@ -179,7 +266,7 @@ func statusError(err error) *commandError {
 	return &commandError{code, problem.Message}
 }
 
-func writeStatus(out io.Writer, status gitrepo.Status, verbose bool) {
+func writeStatus(out io.Writer, status detailedStatus, verbose bool) {
 	fmt.Fprintf(out, "%-15s%s\n", "Repository", display(status.Name))
 	if verbose {
 		fmt.Fprintf(out, "%-15s%s\n", "Root", display(status.Root))
@@ -238,10 +325,22 @@ func writeStatus(out io.Writer, status gitrepo.Status, verbose bool) {
 	if status.Configuration {
 		config = "found"
 	}
+	switch status.Validation {
+	case "invalid":
+		config = "invalid"
+	case "valid":
+		config = "valid"
+	}
 	if verbose || !status.Clean {
 		fmt.Fprintln(out)
 	}
 	fmt.Fprintf(out, "%-15s%s\n", "Configuration", config)
+	if status.Validation != "missing" {
+		fmt.Fprintf(out, "%-15s%s\n", "Authorisation", strings.ReplaceAll(status.Trust, "_", " "))
+	}
+	if verbose && status.TrustError != "" {
+		fmt.Fprintf(out, "%-15s%s\n", "Trust error", display(status.TrustError))
+	}
 }
 
 func display(text string) string {

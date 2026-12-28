@@ -120,6 +120,16 @@ func gitLine(output string) string {
 	return strings.TrimSuffix(output, "\n")
 }
 
+// DiscoverRoot uses the same native discovery and ownership checks as status.
+// It does not scan the index or load project-defined verification commands.
+func DiscoverRoot() (string, error) {
+	client, err := openGit()
+	if err != nil {
+		return "", err
+	}
+	return client.root()
+}
+
 func (g git) root() (string, error) {
 	output, err := g.run("rev-parse", "--show-toplevel")
 	if err != nil {

@@ -61,7 +61,7 @@ func TestHelpAndVersionWithoutGit(t *testing.T) {
 			if code != 0 || !strings.Contains(out, test.want) || stderr != "" {
 				t.Fatalf("exit=%d, stdout=%q, stderr=%q", code, out, stderr)
 			}
-			for _, unavailable := range []string{" verify ", " review ", " export "} {
+			for _, unavailable := range []string{" review ", " export "} {
 				if strings.Contains(out, unavailable) {
 					t.Fatalf("help advertises unavailable command: %s", out)
 				}
@@ -92,7 +92,7 @@ func TestInvalidArguments(t *testing.T) {
 		args    []string
 		command string
 	}{
-		{"unknown command", []string{"verify"}, "anslag"},
+		{"unknown command", []string{"export"}, "anslag"},
 		{"unknown option", []string{"status", "--force"}, "status"},
 		{"unexpected argument", []string{"version", "extra"}, "version"},
 		{"multiple commands", []string{"status", "version"}, "status"},

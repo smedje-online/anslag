@@ -108,4 +108,52 @@ repository-controlled commands outside the authorisation boundary.
 Configuration validation, verification, authorisation, evidence, baseline
 comparison, review and export remain in the approved MVP scope.
 
-**Next activity:** ANS-04 — Configuration, Authorisation & Verification.
+## ANS-04 — Configuration, Authorisation & Verification
+
+- **State:** Completed.
+- **Product Owner acceptance:** Lars Nysom, 2026-12-28. All 19 acceptance
+  criteria were accepted within the documented verification boundaries.
+- **Assignment:** [ANS-04](assignments/ANS-04.md), approved 2026-12-28,
+  Standard process.
+- **Independent review:** ANS-04-REV requested changes. ANS-04-REV-R1
+  approved the implementation with observations.
+  [ANS-04-R1](assignments/ANS-04-R1.md) addresses cancellation and live output,
+  Linux trust storage ownership, dependency notices and JSON log references.
+- **Implementation baseline:** `7845b4657daf666c55569ccb17761ec91bebfd27`.
+- **Available:** Strict version-1 YAML, local checksum-bound trust, sequential
+  verification with separate command logs, and configuration/trust in status.
+  See the [verification guide](docs/verification.md).
+- **Verification:** Anslag verified itself successfully with `go build ./...`,
+  `go test ./...` and `go vet ./...`. Compact JSON for those three checks
+  decreased from 1,016 to 707 bytes (30.4%). Local results:
+  `review/ANS-04/verification.md`.
+- **Remaining MVP work:** Evidence manifests and reuse, working-tree identity,
+  baseline comparison, review preparation and export.
+
+### ANS-04 finding dispositions
+
+| Finding | Final disposition |
+| --- | --- |
+| F-01 — Cancellation during output draining | Resolved |
+| F-02 — Blocked live output | Resolved |
+| F-03 — Linux trust storage ownership | Resolved |
+| F-04 — Documentation and licensing | Resolved |
+| F-05 — Compact JSON log references | Implemented |
+| F-06 — Incomplete-output diagnostic on abnormal termination | Accepted observation; deferred to ANS-05 |
+
+### ANS-04 accepted limitations
+
+- Windows runtime verification is required before the first stable release.
+- Windows descendants may survive cancellation. Deliberately detached Linux
+  processes remain outside process-group cleanup.
+- Privileged foreign-owner filesystem testing remains outstanding.
+- Go 1.26 runtime compatibility remains independently unverified.
+
+The previously accepted ANS-03 limitations still apply.
+
+**Next activity:** ANS-05 — Evidence & Reuse.
+
+**Carry forward F-06:** When abnormal process termination coincides with
+incomplete output draining, the diagnostic may omit the additional warning
+that logs could be incomplete. ANS-05 must address the diagnostic and consider
+a machine-readable representation of evidence completeness.

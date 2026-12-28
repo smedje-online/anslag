@@ -1,0 +1,14 @@
+version: 1
+
+verification:
+  - id: build
+    command: go
+    args: ["build", "./..."]
+
+  - id: test
+    command: go
+    args: ["test", "./..."]
+
+  - id: vet
+    command: go
+    args: ["vet", "./..."]
