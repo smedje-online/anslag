@@ -19,5 +19,42 @@ covered the published guide, documentation consistency, relative links,
 whitespace, the five-file scope and review artifact isolation. There is no
 application to build or test.
 
-**Next activity:** ANS-02 — MVP Architecture & CLI Contract. See the
-[project foundation](docs/project-foundation.md) for the open decisions.
+## ANS-02 — MVP Architecture & CLI Contract
+
+- **Completed:** Documentation only, from baseline
+  `1a2beddf5ad934cf0351554671ac6099945ceeae`.
+- **Independent review recommendation:** Approved with observations.
+- **Product Owner acceptance:** Lars Nysom, 2026-12-28.
+- **Accepted verification limitation:** The independent reviewer could not
+  verify the [original assignment](assignments/ANS-02.md) verbatim.
+- **Closure verification:** Checked that the approved clarifications agree
+  across both decision records, superseded questions are resolved, the
+  assignment and ANS-01 history are unchanged, links and whitespace are valid,
+  and only the six authorised documentation files are included.
+
+### ANS-02 finding dispositions
+
+- **F-01 — Accepted.** Only successful results qualify for
+  [automatic reuse](docs/architecture.md#evidence-and-reuse); unsuccessful
+  results are retained as history and the checks are rerun when required.
+- **F-02 — Accepted.** Ordinary review and export can succeed with disclosed
+  missing, stale or failed evidence; compromised integrity or a failing
+  `review --verify` returns `1`. See [exit codes](docs/cli.md#exit-codes).
+  [Missing execution authorisation](docs/cli.md#authorisation) returns `2`.
+  [Baseline comparison](docs/cli.md#baseline-comparison) uses the supplied
+  revision directly against the working tree and records the full commit SHA.
+
+### Remaining implementation decisions
+
+- [Architecture](docs/architecture.md#open-implementation-details): YAML
+  library and schema, state identity and evidence validity, and storage and
+  evidence formats.
+- [CLI contract](docs/cli.md#open-implementation-details): trust storage,
+  grant, revocation and CI authorisation mechanisms; output details; and
+  review and export contents and formats.
+
+**Next activity:** ANS-03 — CLI Foundation & Repository Status.
+
+**Mandatory acceptance criterion for ANS-03 and subsequent relevant increments:**
+Repository inspection and diff generation must not inadvertently execute
+repository-controlled commands outside the authorisation boundary.

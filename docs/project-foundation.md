@@ -15,26 +15,11 @@
   boundaries. It must not independently change scope, make product decisions,
   accept deliverables or approve releases.
 
-## Preliminary MVP scope
+## MVP design
 
-The candidate commands are `anslag status`, `anslag verify`, `anslag review`
-and `anslag export`. Their intended capabilities include:
-
-- Identifying the repository and revision.
-- Running project-defined verification commands.
-- Collecting and validating evidence, and reusing evidence that is still valid.
-- Preparing material for review and optionally exporting a standalone review package.
-- Producing compact human-readable and machine-readable results.
+The [MVP architecture](architecture.md) and [CLI contract](cli.md) record the
+approved MVP decisions and identify the remaining implementation details.
 
 ## Proposed approach
 
 Use Glimt as the first pilot project.
-
-## Open decisions
-
-- Application architecture and the selection of tools or dependencies.
-- Project configuration format.
-- Detailed command behaviour, CLI contracts and result formats.
-- Evidence collection, validation and reuse rules.
-- Review preparation and standalone export contents and format.
-- How authorisation boundaries for automated operations are defined and enforced.
