@@ -5,6 +5,182 @@ on 2026-12-28. The [architecture](architecture.md) defines project
 configuration and evidence validity. [ANS-02](../assignments/ANS-02.md)
 records the assignment.
 
+## Current implementation (ANS-03)
+
+`anslag --help`, `anslag version` and `anslag status` are available in
+`0.1.0-dev`. Run `anslag version --help` or `anslag status --help` for their
+options. Help, status text and diagnostics are in English. The rest of the
+approved MVP contract below describes future increments. Status detects a
+root `anslag.yaml` regular file or symlink,
+including a dangling symlink. It does not open or validate it. Evidence handling
+is future functionality; status reports no evidence information.
+
+### Options and outcomes
+
+- `--help` returns help for the selected command, or general help at the top
+  level. No arguments also returns general help. Help and version do not
+  inspect Git.
+- `--json` selects JSON for results, help and invocation errors. Options can
+  appear before or after a command; repeated options have the same effect as
+  one. Only the exact flag spellings are accepted.
+- `--verbose` is valid only for `status`. Help takes precedence over executing
+  a valid command; invalid arguments are still rejected with `--help`.
+- Success returns `0`, including dirty working trees, unborn branches and
+  detached HEAD. When Anslag cannot reliably determine status within its
+  authorisation boundary, it returns a technical validation failure (`1`)
+  with an actionable diagnostic and no clean/dirty result. A corrupt index,
+  unavailable local objects and the unsupported configurations below are
+  examples. Invalid arguments, missing Git and absence of a usable Git
+  working tree return `2`. Internal failures (for example inability to create
+  temporary metadata) return `3`.
+
+| Invocation | Status output |
+| --- | --- |
+| `anslag status` | Compact text with a short revision and only nonzero change types. A clean tree has no Changes section. |
+| `anslag status --verbose` | Text with the root, full revision, individual changed paths, all change types and separate staging totals. |
+| `anslag status --json` | JSON summary with the full revision and all counts, including zeros. |
+| `anslag status --json --verbose` | The same JSON summary plus the root and individual change entries. |
+
+### Repository status and counts
+
+Repository identity is the basename of the local working-tree root. The root
+is absolute and reported in both verbose modes; changed paths are
+relative to that root, even when invoked in a subdirectory. No remote is used
+for identity. The short revision is the first seven hex characters of HEAD,
+for display only; it is not guaranteed to be unique. At an unborn branch there
+is no revision. At detached HEAD there is no branch.
+
+Each entry represents one Git status record, with two columns (`XY`): the
+index relative to HEAD and the working tree relative to the index. `.` means
+unchanged; `M`, `T`, `A`, `D`, `R` and `C` mean modified, type changed, added,
+deleted, renamed and copied. `??` indicates an untracked path. Unmerged
+records retain Git's conflict codes (`DD`, `AU`, `UD`, `UA`, `DU`, `AA`, `UU`)
+and have the classification `unmerged` in both columns. A rename is one entry
+with source and destination; if Git does not detect a rename, it reports the
+underlying changes separately.
+
+| Count | Records included |
+| --- | --- |
+| `staged` | Ordinary records with an index change |
+| `unstaged` | Ordinary records with a working-tree change |
+| `added` | Ordinary records with `A` in either column |
+| `modified` | Ordinary records with `M` in either column |
+| `deleted` | Ordinary records with `D` in either column |
+| `renamed` | Ordinary records with `R` in either column |
+| `copied` | Ordinary records with `C` in either column, when Git reports a copy |
+| `type_changed` | Ordinary records with `T` in either column |
+| `untracked` | `??` records; ignored files are excluded |
+| `conflicts` | Unmerged records, excluded from the other counts |
+
+Staging and change type are overlapping dimensions. Each record counts at
+most once per category: `MM` counts once each as staged, unstaged and modified;
+`AM` counts once each as staged, unstaged, added and modified. Do not sum the
+counts to obtain a total; use the number of change entries in verbose JSON.
+`clean` is true exactly when the change list is empty within this inspection's
+scope. Git can represent an embedded untracked repository as a single
+directory entry.
+
+### JSON schema 1
+
+Stdout contains one JSON object. The envelope contains `schema_version` (the
+integer `1`), `command` (`version`, `status`, or `anslag` when there is no
+selected command), and `ok` (boolean). A success includes `data`; a failure
+includes `error` with `exit_code` (integer) and `message` (English text).
+
+```json
+{"schema_version":1,"command":"version","ok":true,"data":{"version":"0.1.0-dev"}}
+```
+
+- Help returns `data.help` (text).
+- Both status modes return `data.name` (string), `data.branch` (string or null
+  for detached HEAD), `data.head` and `data.short_head` (strings or null before
+  the first commit), `data.detached`, `data.clean` and
+  `data.configuration_present` (booleans), and `data.counts` (all integer
+  fields in the table).
+- Only verbose JSON adds `data.root` (string) and `data.changes` (an array,
+  empty for a clean tree).
+- Each change has `path`, `code` (the two-character Git status code), `index`,
+  and `worktree`. Column classifications are `unchanged`, `modified`,
+  `type_changed`, `added`, `deleted`, `renamed`, `copied`, `unmerged`,
+  or `untracked`. Rename/copy entries also have `original_path`. On filesystems
+  that allow invalid UTF-8 bytes, JSON replaces those bytes in the readable
+  path; the optional `path_base64` or `original_path_base64` provides the
+  exact original bytes using standard Base64. Human verbose output quotes
+  file paths and escapes control characters.
+
+```json
+{"schema_version":1,"command":"status","ok":false,"error":{"exit_code":2,"message":"Run anslag status from a Git working tree."}}
+```
+
+The exit code is also returned to the calling process. Text errors go to
+stderr; JSON-mode command errors are part of the JSON result. When a write to
+stdout returns an error, Anslag returns `3` with a stderr diagnostic where
+possible. A broken pipe can instead terminate the process before Anslag can
+return a CLI exit code or complete the JSON output; on Linux this can occur
+through `SIGPIPE`.
+
+### Inspection safeguards and limitations
+
+Git's [`status --porcelain=v2 -z`](https://git-scm.com/docs/git-status) is
+machine-readable, but porcelain output does not prevent command execution.
+Index refresh can invoke a configured fsmonitor or clean/process filter;
+submodule status can start another Git status in a different configuration
+scope. A partial clone may fetch objects via a transport helper. ANS-03 uses
+these safeguards:
+
+- Launch the installed Git directly with explicit arguments and no pager.
+  Discover the working tree and read refs and selected config with Git's
+  metadata commands under its normal ownership checks, from the original
+  invocation directory. An external `core.worktree` does not change the
+  repository used for metadata, even if the target has its own `.git`.
+  Inherited `GIT_*` overrides are removed; the normal system and user settings
+  for discovery still apply. Use a trusted Git installation on `PATH`.
+- Run the actual status scan with private, temporary Git metadata outside
+  the inspected worktree. Copy the index (including split-index bases) and
+  local ignore/attribute files as data. Use the real working tree and local
+  object store. The scan receives only allowlisted settings for built-in
+  file comparison and ignore/attribute lookup. It has no repository, user
+  or system executable configuration, no repository hooks, and fsmonitor
+  and the untracked cache are disabled. Configuration changes after discovery
+  cannot introduce a filter into the scan.
+- Suppress optional index writes, Git replacement refs, lazy fetching,
+  interactive credential prompts and Git transport protocols. Raw Git
+  diagnostics and remote URLs are omitted from results. Inspection fails if
+  required data is unavailable locally. Git 2.43 is the supported minimum:
+  the discovery code uses `show-ref --exists` to distinguish a missing branch
+  from a failed lookup, and the safeguards were tested with Git 2.43.
+
+### Supported Git configurations
+
+- Ordinary full checkouts and linked worktrees are supported, including
+  invocation from subdirectories. An external `core.worktree` is supported
+  when Git can discover the repository from the invocation directory and
+  identify the configured worktree.
+- Sparse checkout is unsupported with either an ordinary or a sparse index.
+  Anslag also rejects `skip-worktree` entries and `assume-unchanged` entries,
+  which can hide worktree changes even in a full checkout.
+- Built-in conversions, such as line ending handling, still apply. Anslag
+  reads filter configuration without loading it into the scan and asks Git for
+  the effective attributes of tracked paths. An existing regular tracked file
+  with an applicable clean or process driver, or a required driver, causes an
+  inspection failure. Anslag rejects these paths even when cached Git stat
+  data might let a normal status skip conversion. Unused drivers,
+  attributes on untracked or deleted files, and optional smudge-only drivers
+  do not prevent inspection. Driver names `set` and `unset` may conservatively
+  be treated as applicable when Git reports the corresponding boolean
+  attribute value, which is indistinguishable from that literal name.
+- Submodule gitlink revisions and staged changes are visible; modified and
+  untracked content inside submodules is excluded. Run `anslag status` inside
+  a submodule to inspect it directly.
+
+The files, refs and index are not read as one atomic snapshot; retry if
+another process was changing the repository during inspection. Compact modes
+omit detail from the output but still enumerate index entries and collect all
+changed paths in memory. Repositories with many entries may therefore take
+longer and use more memory even in compact mode. The safeguards constrain
+how Anslag invokes Git; they are not an OS sandbox for an untrusted Git
+executable or a hostile filesystem.
+
 ## Commands
 
 | Invocation | Responsibility |

@@ -9,8 +9,48 @@ and independent review.
 The name comes from traditional blacksmithing: a master smith uses a small
 hammer to indicate where a striker should deliver a heavier blow.
 
-The project is in the establishment phase. The `anslag` CLI is planned for
-Linux and Windows, with Go as the implementation language.
+The first development increment provides an `anslag` CLI for Linux and Windows
+with help, version reporting and read-only Git working-tree status.
+
+## Build and try it
+
+Use Go 1.26 or newer. The module declares Go 1.26 to support the older of the
+two maintained Go release lines available when the minimum was selected.
+ANS-03-R2 was verified with Go 1.27.5. `status` requires Git 2.43 or newer on
+`PATH`; help and version work without Git. There are no external Go
+dependencies. From this checkout, build into the ignored `review/` directory:
+
+```sh
+mkdir -p review
+go build -o review/anslag ./cmd/anslag
+./review/anslag --help
+./review/anslag version --json
+./review/anslag status
+./review/anslag status --verbose
+./review/anslag status --json
+./review/anslag status --json --verbose
+```
+
+On Windows, create the `review` directory, use
+`go build -o review/anslag.exe ./cmd/anslag`, and run
+`.\review\anslag.exe` in PowerShell. Use the absolute executable path when
+running it from another repository. `status` works without `anslag.yaml`.
+The default text and JSON are summaries; add `--verbose` for the root and
+individual changed paths.
+
+Development checks:
+
+```sh
+gofmt -w cmd internal
+go build ./...
+go test ./...
+go vet ./...
+git diff --check
+```
+
+Git is required to exercise the repository integration tests. See
+[current CLI behaviour](docs/cli.md#current-implementation-ans-03) for output,
+inspection safeguards and limitations.
 
 - [Project foundation](docs/project-foundation.md) — approved project principles and pilot proposal
 - [MVP architecture](docs/architecture.md) — application structure, configuration and evidence
