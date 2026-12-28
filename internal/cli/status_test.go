@@ -44,6 +44,7 @@ func gitFixture(t *testing.T) fixture {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("APPDATA", home)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_ALLOW_PROTOCOL", "")
 	temp := t.TempDir()
@@ -206,7 +207,7 @@ func TestCleanAndChangedWorktree(t *testing.T) {
 	repo.run("mv", "old name", "renamed æ")
 	repo.remove("remove")
 	repo.run("rm", "-q", "staged removal")
-	repo.write("anslag.yaml", ": deliberately not validated\n")
+	repo.write("anslag.yaml", "version: 1\nverification: [{id: never-run, command: never-run}]\n")
 	repo.write("sub/odd æ name", "untracked\n")
 	repo.write("sub/file.ignore", "ignored\n")
 	repo.write(".git/info/exclude", "private.tmp\n")
@@ -245,7 +246,7 @@ func TestCleanAndChangedWorktree(t *testing.T) {
 	}
 	_, out, _ := invoke("status")
 	wantDirty := "Repository     " + dirty.Name + "\nBranch         main\nRevision       " + head[:7] + "\nWorking tree   dirty\n\n" +
-		"Changes\n  Modified     3\n  Deleted      2\n  Untracked    2\n  Renamed      1\n\nConfiguration  found\n"
+		"Changes\n  Modified     3\n  Deleted      2\n  Untracked    2\n  Renamed      1\n\nConfiguration  valid\nAuthorisation  untrusted\n"
 	if out != wantDirty {
 		t.Fatalf("unexpected compact output:\n%s", out)
 	}

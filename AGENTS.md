@@ -20,3 +20,11 @@ Owner. This role also owns deliverable acceptance and release approval.
 Keep local review artifacts under the root `review/` directory. When handing
 off work, record the working state, checks actually run, unresolved questions
 and next action so a new session can resume.
+
+## Verification authorisation
+
+Development assistants may use existing valid authorisations and propose
+changes to `anslag.yaml`. Obtain explicit user authority before creating or
+expanding an authorisation. Do not grant yourself trust through interactive
+approval, `--trust-once`, or direct edits to the trust store. Keep one-time
+authorisation within the exact commands and configuration the user approved.

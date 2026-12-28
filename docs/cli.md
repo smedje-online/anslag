@@ -7,13 +7,11 @@ records the assignment.
 
 ## Current implementation (ANS-03)
 
-`anslag --help`, `anslag version` and `anslag status` are available in
-`0.1.0-dev`. Run `anslag version --help` or `anslag status --help` for their
-options. Help, status text and diagnostics are in English. The rest of the
-approved MVP contract below describes future increments. Status detects a
-root `anslag.yaml` regular file or symlink,
-including a dangling symlink. It does not open or validate it. Evidence handling
-is future functionality; status reports no evidence information.
+Anslag `0.1.0-dev` provides `anslag --help`, `version`, `status`, `trust`
+and `verify`. Run `anslag <command> --help` for command options. Help, status
+text and diagnostics are in English. ANS-04 adds configuration and
+authorisation state to `status`.
+Evidence handling beyond verification logs is future functionality.
 
 ### Options and outcomes
 
@@ -23,7 +21,7 @@ is future functionality; status reports no evidence information.
 - `--json` selects JSON for results, help and invocation errors. Options can
   appear before or after a command; repeated options have the same effect as
   one. Only the exact flag spellings are accepted.
-- `--verbose` is valid only for `status`. Help takes precedence over executing
+- `--verbose` is valid for `status` and `verify`. Help takes precedence over executing
   a valid command; invalid arguments are still rejected with `--help`.
 - Success returns `0`, including dirty working trees, unborn branches and
   detached HEAD. When Anslag cannot reliably determine status within its
@@ -31,8 +29,10 @@ is future functionality; status reports no evidence information.
   with an actionable diagnostic and no clean/dirty result. A corrupt index,
   unavailable local objects and the unsupported configurations below are
   examples. Invalid arguments, missing Git and absence of a usable Git
-  working tree return `2`. Internal failures (for example inability to create
-  temporary metadata) return `3`.
+  working tree return `2`. An invalid `anslag.yaml` also returns `2`, with the
+  repository summary and validation error. A missing file is valid for
+  `status`. Internal failures (for example inability to create temporary
+  metadata) return `3`.
 
 | Invocation | Status output |
 | --- | --- |
@@ -83,9 +83,10 @@ directory entry.
 ### JSON schema 1
 
 Stdout contains one JSON object. The envelope contains `schema_version` (the
-integer `1`), `command` (`version`, `status`, or `anslag` when there is no
-selected command), and `ok` (boolean). A success includes `data`; a failure
-includes `error` with `exit_code` (integer) and `message` (English text).
+integer `1`), `command` (`version`, `status`, `trust`, `verify`, or `anslag`
+when there is no selected command), and `ok` (boolean). A success includes
+`data`. A failure includes `error` with `exit_code` (integer) and `message`
+(English text), and also includes `data` when results are available.
 
 ```json
 {"schema_version":1,"command":"version","ok":true,"data":{"version":"0.1.0-dev"}}
@@ -97,8 +98,13 @@ includes `error` with `exit_code` (integer) and `message` (English text).
   the first commit), `data.detached`, `data.clean` and
   `data.configuration_present` (booleans), and `data.counts` (all integer
   fields in the table).
-- Only verbose JSON adds `data.root` (string) and `data.changes` (an array,
-  empty for a clean tree).
+- Both modes include `data.configuration_state` (`missing`, `invalid`, or
+  `valid`) and `data.trust_state` (`not_applicable`, `untrusted`, `outdated`,
+  `authorised`, or `unavailable`). An unavailable trust store does not
+  prevent status inspection. An invalid configuration gives both `data`
+  and `error` with `ok: false`.
+- Only verbose JSON adds `data.root` (string), `data.changes` (an array,
+  empty for a clean tree), and `data.trust_error` if the store is unavailable.
 - Each change has `path`, `code` (the two-character Git status code), `index`,
   and `worktree`. Column classifications are `unchanged`, `modified`,
   `type_changed`, `added`, `deleted`, `renamed`, `copied`, `unmerged`,
@@ -181,18 +187,39 @@ longer and use more memory even in compact mode. The safeguards constrain
 how Anslag invokes Git; they are not an OS sandbox for an untrusted Git
 executable or a hostile filesystem.
 
-## Commands
+## Verification and trust (ANS-04)
+
+`anslag verify` always executes the selected checks when authorised. Use
+`--only <id>`, `--trust-once`, `--verbose` and `--json` as applicable.
+`anslag trust` grants persistent authority interactively; `trust --list` and
+`trust --revoke` also support `--json`. See the [verification guide](verification.md)
+for configuration, interactions, reporting and log details.
+
+## Command overview
 
 | Invocation | Responsibility |
 | --- | --- |
-| `anslag status` | Inspect repository state and available evidence. Works without `anslag.yaml`. |
-| `anslag verify` | Perform the required checks, automatically reusing [successful, valid results](architecture.md#evidence-and-reuse) and executing checks when no reusable result is available and execution is authorised. |
-| `anslag verify --force` | Re-execute the required checks, bypassing evidence reuse. |
-| `anslag verify --only <id>` | Verify only the check identified by `<id>`, applying the normal evidence reuse and execution rules. |
-| `anslag review --base <ref>` | Prepare review material against `<ref>` using existing evidence, without executing verification commands. |
-| `anslag review --base <ref> --verify` | Also perform the required verification, applying the same evidence reuse and execution rules as `verify`. |
-| `anslag export --base <ref>` | Create a standalone review package against `<ref>`. This invocation does not request verification command execution. |
+| `anslag --help` / `anslag <command> --help` | Show general or command-specific help. |
 | `anslag version` | Report the Anslag version. |
+| `anslag status` | Inspect the repository, configuration and authorisation. Works without `anslag.yaml`. |
+| `anslag trust` | Review and approve the current configuration interactively. |
+| `anslag trust --list` | List stored authorisations. |
+| `anslag trust --revoke` | Remove authorisation for the current repository. |
+| `anslag verify` | Execute authorised checks in configuration order. |
+| `anslag verify --only <id>` | Execute only the selected check. |
+| `anslag verify --trust-once` | Explicitly authorise the current configuration for one execution. |
+
+### Future MVP commands
+
+[Evidence reuse](architecture.md#evidence-and-reuse) and the commands below
+are planned, not implemented.
+
+| Invocation | Responsibility |
+| --- | --- |
+| `anslag verify --force` | Re-execute the required checks, bypassing evidence reuse. |
+| `anslag review --base <ref>` | Prepare review material against `<ref>` using existing evidence, without executing verification commands. |
+| `anslag review --base <ref> --verify` | Also perform verification using the evidence reuse and execution rules. |
+| `anslag export --base <ref>` | Create a standalone review package without executing verification commands. |
 
 ### Baseline comparison
 
@@ -252,8 +279,5 @@ is unchanged. Configuration trust is not a sandbox.
 
 ## Open implementation details
 
-- Trust storage format, how trust is explicitly granted, the revocation
-  command and the mechanism for explicit non-interactive CI authorisation.
-- JSON schema and versioning details, verbose output and handling of option
-  combinations not shown in the approved command surface.
+- Reporting and option combinations for future `review` and `export` commands.
 - Exact contents and formats of review material and standalone export packages.
