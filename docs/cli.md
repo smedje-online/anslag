@@ -9,9 +9,8 @@ records the assignment.
 
 Anslag `0.1.0-dev` provides `anslag --help`, `version`, `status`, `trust`
 and `verify`. Run `anslag <command> --help` for command options. Help, status
-text and diagnostics are in English. ANS-04 adds configuration and
-authorisation state to `status`.
-Evidence handling beyond verification logs is future functionality.
+text and diagnostics are in English. Status reports configuration and
+authorisation (ANS-04) and evidence availability (ANS-05).
 
 ### Options and outcomes
 
@@ -105,6 +104,11 @@ when there is no selected command), and `ok` (boolean). A success includes
   and `error` with `ok: false`.
 - Only verbose JSON adds `data.root` (string), `data.changes` (an array,
   empty for a clean tree), and `data.trust_error` if the store is unavailable.
+- A valid configuration adds `data.evidence` with `selected` and `reusable`
+  counts in both modes. Verbose mode adds ordered `checks` with `id`,
+  `classification`, `reason`, and when relevant `source_run_id` or `warning`.
+  Without applicable evidence, status does not fingerprint file contents.
+  See [classification precedence](evidence.md#status-classifications).
 - Each change has `path`, `code` (the two-character Git status code), `index`,
   and `worktree`. Column classifications are `unchanged`, `modified`,
   `type_changed`, `added`, `deleted`, `renamed`, `copied`, `unmerged`,
@@ -187,10 +191,13 @@ longer and use more memory even in compact mode. The safeguards constrain
 how Anslag invokes Git; they are not an OS sandbox for an untrusted Git
 executable or a hostile filesystem.
 
-## Verification and trust (ANS-04)
+## Verification and trust
 
-`anslag verify` always executes the selected checks when authorised. Use
-`--only <id>`, `--trust-once`, `--verbose` and `--json` as applicable.
+`anslag verify` executes authorised checks or reuses qualifying evidence
+when the check opts in and its [current reference](evidence.md#current-execution-references)
+validates. It does not search older runs. Use `--force` to bypass reuse, or combine it with
+`--only <id>` to force one check. `--trust-once`, `--verbose` and `--json`
+remain available.
 `anslag trust` grants persistent authority interactively; `trust --list` and
 `trust --revoke` also support `--json`. See the [verification guide](verification.md)
 for configuration, interactions, reporting and log details.
@@ -205,18 +212,17 @@ for configuration, interactions, reporting and log details.
 | `anslag trust` | Review and approve the current configuration interactively. |
 | `anslag trust --list` | List stored authorisations. |
 | `anslag trust --revoke` | Remove authorisation for the current repository. |
-| `anslag verify` | Execute authorised checks in configuration order. |
-| `anslag verify --only <id>` | Execute only the selected check. |
-| `anslag verify --trust-once` | Explicitly authorise the current configuration for one execution. |
+| `anslag verify` | Execute or reuse authorised checks in configuration order. |
+| `anslag verify --only <id>` | Verify only the selected check. |
+| `anslag verify --force` | Execute selected checks, bypassing Anslag evidence reuse. |
+| `anslag verify --trust-once` | Explicitly authorise the current configuration for one invocation. |
 
 ### Future MVP commands
 
-[Evidence reuse](architecture.md#evidence-and-reuse) and the commands below
-are planned, not implemented.
+The commands below are planned, not implemented.
 
 | Invocation | Responsibility |
 | --- | --- |
-| `anslag verify --force` | Re-execute the required checks, bypassing evidence reuse. |
 | `anslag review --base <ref>` | Prepare review material against `<ref>` using existing evidence, without executing verification commands. |
 | `anslag review --base <ref> --verify` | Also perform verification using the evidence reuse and execution rules. |
 | `anslag export --base <ref>` | Create a standalone review package without executing verification commands. |
@@ -247,7 +253,7 @@ logs remain available separately.
 
 A successful operation never constitutes product acceptance.
 
-Ordinary `review` and `export` may proceed with missing, stale or failed
+Ordinary `review` and `export` may proceed with missing, stale, incomplete or failed
 verification evidence. Clearly disclose these conditions in both
 human-readable and machine-readable output. Successful review preparation or
 export returns `0` even when the material documents unsuccessful verification.

@@ -101,9 +101,6 @@ func waitForCheck(ctx context.Context, cmd *exec.Cmd, out, diagnostics io.Writer
 	if ctx.Err() != nil {
 		stop()
 	}
-	if truncated && processErr == nil {
-		processErr = errors.New("inherited output pipes did not close before the drain limit")
-	}
 	return processErr, captureErr, truncated
 }
 

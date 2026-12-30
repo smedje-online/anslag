@@ -30,6 +30,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 2 && os.Args[1] == "anslag-test-command" {
 		os.Exit(testCommand(os.Args[2], os.Args[3:]))
 	}
+	if len(os.Args) > 2 && os.Args[1] == "anslag-test-cli" {
+		os.Exit(Run(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	os.Exit(m.Run())
 }
 
@@ -48,7 +51,19 @@ func testCommand(mode string, args []string) int {
 	case "many-lines":
 		fmt.Fprint(os.Stderr, strings.Repeat("diagnostic line\n", 50))
 		return 11
-	case "record":
+	case "record", "controlled-record", "cached-record":
+		if mode == "cached-record" {
+			if _, err := os.Stat(".tool-cache"); os.IsNotExist(err) {
+				if os.WriteFile(".tool-cache", nil, 0600) != nil {
+					return 89
+				}
+				args = []string{"tool cache miss"}
+			} else {
+				args = []string{"tool cache hit"}
+			}
+			fmt.Fprintln(os.Stdout, "cached fixture")
+			time.Sleep(25 * time.Millisecond)
+		}
 		file, err := os.OpenFile("sequence", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 		if err != nil {
 			return 90
@@ -56,11 +71,72 @@ func testCommand(mode string, args []string) int {
 		if json.NewEncoder(file).Encode(args) != nil || file.Close() != nil {
 			return 91
 		}
-	case "wait":
-		if err := os.WriteFile("started", nil, 0600); err != nil {
+		if mode == "controlled-record" {
+			if _, err := os.Stat(".outcome"); err == nil {
+				return 7
+			}
+		}
+	case "change-tracked":
+		file, err := os.OpenFile("tracked", os.O_APPEND|os.O_WRONLY, 0600)
+		if err != nil {
+			return 88
+		}
+		if _, err := fmt.Fprintln(file, "changed"); err != nil || file.Close() != nil {
+			return 89
+		}
+	case "remove-source-log":
+		files, err := filepath.Glob("review/anslag/evidence/*/cacheable.stdout.log")
+		if err != nil || len(files) != 1 || os.Remove(files[0]) != nil {
+			return 88
+		}
+	case "record-tracked":
+		content, err := os.ReadFile("tracked")
+		if err != nil {
+			return 88
+		}
+		file, err := os.OpenFile("sequence", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+		if err != nil {
+			return 89
+		}
+		if _, err := file.Write(content); err != nil || file.Close() != nil {
+			return 90
+		}
+		if string(content) != "state A\n" {
+			return 7
+		}
+	case "move-evidence-source":
+		id, err := os.ReadFile(".outcome")
+		if err != nil || os.Rename(filepath.Join("review/anslag/evidence", string(id)), "review/relocated-source") != nil {
+			return 88
+		}
+	case "overwrite-evidence-log":
+		files, err := filepath.Glob("review/anslag/evidence/*/cacheable.stdout.log")
+		if err != nil || len(files) != 1 {
+			return 88
+		}
+		info, err := os.Stat(files[0])
+		if err != nil || os.WriteFile(files[0], []byte(strings.Repeat("x", int(info.Size()))), 0600) != nil {
+			return 89
+		}
+	case "wait", "controlled-wait":
+		marker := "started"
+		if mode == "controlled-wait" {
+			if _, err := os.Stat(".outcome"); os.IsNotExist(err) {
+				return 0
+			}
+			marker = ".input"
+		}
+		if err := os.WriteFile(marker, []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
 			return 92
 		}
 		time.Sleep(15 * time.Second)
+	case "obstruct-reference-publication":
+		if _, err := os.Stat(".outcome"); os.IsNotExist(err) {
+			return 0
+		}
+		if os.Rename(currentFixturePath, currentFixturePath+".saved") != nil || os.Mkdir(currentFixturePath, 0700) != nil {
+			return 88
+		}
 	case "hold-pipes":
 		child := exec.Command(os.Args[0], "anslag-test-command", "idle")
 		child.Stdout, child.Stderr = os.Stdout, os.Stderr
@@ -125,13 +201,14 @@ func setChecks(t *testing.T, repo fixture, checks ...project.Check) string {
 		Command string   `json:"command"`
 		Args    []string `json:"args"`
 		Timeout int64    `json:"timeout"`
+		Reuse   bool     `json:"reuse,omitempty"`
 	}
 	cfg := struct {
 		Version      int     `json:"version"`
 		Verification []entry `json:"verification"`
 	}{Version: 1}
 	for _, check := range checks {
-		cfg.Verification = append(cfg.Verification, entry{check.ID, check.Command, check.Args, check.Timeout})
+		cfg.Verification = append(cfg.Verification, entry{check.ID, check.Command, check.Args, check.Timeout, check.Reuse})
 	}
 	data, err := json.Marshal(cfg) // JSON is a YAML subset.
 	if err != nil {
@@ -202,7 +279,7 @@ func TestVerificationSelectionOrderAndLogs(t *testing.T) {
 	t.Chdir(filepath.Join(repo.root, "sub"))
 	report := verificationJSON(t, ctx, 0, "--trust-once")
 	if report.Root != "" || report.Counts.Selected != 3 || report.Counts.Passed != 3 ||
-		len(report.Results) != 3 || report.Results[1].Execution != nil || report.Results[1].ExitCode == nil ||
+		len(report.Results) != 3 || report.Results[1].Execution != "executed" || report.Results[1].Details != nil || report.Results[1].ExitCode == nil ||
 		*report.Results[1].ExitCode != 0 {
 		t.Fatalf("unexpected compact report: %+v", report)
 	}
@@ -219,7 +296,7 @@ func TestVerificationSelectionOrderAndLogs(t *testing.T) {
 	}
 	selected := verificationJSON(t, ctx, 0, "--trust-once", "--only", "echo", "--verbose")
 	if selected.RunID == report.RunID || len(selected.Results) != 1 || selected.Results[0].ID != "echo" ||
-		selected.Results[0].Execution == nil || selected.Root == "" || selected.Counts.Skipped != 0 ||
+		selected.Results[0].Details == nil || selected.Root == "" || selected.Counts.Skipped != 0 ||
 		readLog(t, repo, report, log.StdoutLog) != "fixture stdout\n" ||
 		readLog(t, repo, selected, selected.Results[0].StdoutLog) != "fixture stdout\n" ||
 		readLog(t, repo, selected, selected.Results[0].StderrLog) != "fixture stderr\n" {
@@ -253,7 +330,7 @@ func TestVerificationFailuresContinueAndDiagnosticsAreBounded(t *testing.T) {
 		slow, fixtureCheck(t, "large", "long-lines"), fixtureCheck(t, "lines", "many-lines"),
 		fixtureCheck(t, "last", "record", "after"))
 	got := verificationJSON(t, context.Background(), 1, "--trust-once")
-	wantCounts := verification.Counts{Selected: 6, Passed: 1, Failed: 3, Errors: 1, TimedOut: 1}
+	wantCounts := verification.Counts{Selected: 6, Passed: 1, Failed: 3, Errors: 1, TimedOut: 1, Executed: 6}
 	if got.Counts != wantCounts || len(got.Results) != 6 || got.Results[0].ExitCode == nil || *got.Results[0].ExitCode != 7 ||
 		got.Results[1].Outcome != verification.Error || got.Results[2].Outcome != verification.Timeout ||
 		got.Results[5].Outcome != verification.Pass || readFixtureFile(t, repo.root, "sequence") != "[\"after\"]\n" {
@@ -365,7 +442,7 @@ func TestInvalidConfigurationPrecedesExecution(t *testing.T) {
 func TestVerificationArguments(t *testing.T) {
 	for _, args := range [][]string{
 		{"verify", "--only", "--json"}, {"verify", "--only", "one", "--only", "two", "--json"},
-		{"verify", "--force", "--json"}, {"verify", "--list", "--json"},
+		{"status", "--force", "--json"}, {"verify", "--list", "--json"},
 		{"trust", "--revoke", "--list", "--json"}, {"trust", "--json"},
 	} {
 		command := args[0]
@@ -374,6 +451,7 @@ func TestVerificationArguments(t *testing.T) {
 	for _, command := range []string{"trust", "verify"} {
 		invokeJSON(t, 0, command, command, "--help", "--json")
 	}
+	invokeJSON(t, 0, "verify", "verify", "--force", "--help", "--json")
 }
 
 func readTrustFixture(t *testing.T) ([]byte, string) {

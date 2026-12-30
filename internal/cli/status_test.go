@@ -126,8 +126,14 @@ func assertJSONStatusModes(t *testing.T, detail gitrepo.Status) {
 		if err := json.Unmarshal(out.Data, mode.dest); err != nil {
 			t.Fatal(err)
 		}
-		if _, ok := (*mode.dest)["evidence"]; ok {
-			t.Fatalf("status includes evidence: %s", out.Data)
+		if evidence := (*mode.dest)["evidence"]; evidence != nil {
+			var summary map[string]json.RawMessage
+			if err := json.Unmarshal(evidence, &summary); err != nil ||
+				(summary["checks"] != nil) != (len(mode.args) == 3) {
+				t.Fatalf("incorrect status evidence detail: %s", evidence)
+			}
+			delete(summary, "checks")
+			(*mode.dest)["evidence"], _ = json.Marshal(summary)
 		}
 		if strings.Contains(string(out.Data), "fixture-secret") {
 			t.Fatalf("status includes credentials: %s", out.Data)
@@ -240,13 +246,13 @@ func TestCleanAndChangedWorktree(t *testing.T) {
 	assertJSONStatusModes(t, dirty)
 	for _, args := range [][]string{{"status"}, {"status", "--verbose"}} {
 		code, out, stderr := invoke(args...)
-		if code != 0 || stderr != "" || strings.Contains(out, "fixture-secret") || strings.Contains(out, "Evidence") {
+		if code != 0 || stderr != "" || strings.Contains(out, "fixture-secret") || !strings.Contains(out, "Evidence       0/1 reusable") {
 			t.Fatalf("exit=%d, stdout=%q, stderr=%q", code, out, stderr)
 		}
 	}
 	_, out, _ := invoke("status")
 	wantDirty := "Repository     " + dirty.Name + "\nBranch         main\nRevision       " + head[:7] + "\nWorking tree   dirty\n\n" +
-		"Changes\n  Modified     3\n  Deleted      2\n  Untracked    2\n  Renamed      1\n\nConfiguration  valid\nAuthorisation  untrusted\n"
+		"Changes\n  Modified     3\n  Deleted      2\n  Untracked    2\n  Renamed      1\n\nConfiguration  valid\nAuthorisation  untrusted\nEvidence       0/1 reusable\n"
 	if out != wantDirty {
 		t.Fatalf("unexpected compact output:\n%s", out)
 	}

@@ -151,9 +151,41 @@ comparison, review and export remain in the approved MVP scope.
 
 The previously accepted ANS-03 limitations still apply.
 
-**Next activity:** ANS-05 — Evidence & Reuse.
+## ANS-05 — Evidence & Reuse
 
-**Carry forward F-06:** When abnormal process termination coincides with
-incomplete output draining, the diagnostic may omit the additional warning
-that logs could be incomplete. ANS-05 must address the diagnostic and consider
-a machine-readable representation of evidence completeness.
+- **Completed:** Lars Nysom accepted ANS-05 on 2026-12-30. Final independent
+  review recommended approval with no blockers, satisfying the acceptance
+  condition. Version remains `0.1.0-dev`; reuse stays disabled in `anslag.yaml`.
+- **Assignment:** [ANS-05](assignments/ANS-05.md), approved 2026-12-28,
+  Standard process. Implementation baseline:
+  `5d7af1e1dca9975d08360b69ce0138be0aaa0aef`.
+- **Available:** Schema-1 evidence, Git and verification input fingerprints,
+  per-check automatic reuse, `verify --force`, evidence summaries in status
+  and executed/reused reporting. See the [evidence guide](docs/evidence.md).
+- **Initial review and R1:** Independent review requested changes (F-01–F-08).
+  After the [R1A investigation](assignments/ANS-05-R1A.md), the Product Owner
+  approved [Model B with Model C fallback](docs/architecture.md#working-tree-identity-decision):
+  hash actual working-tree contents and decline reuse if identity is uncertain.
+  [R1B](assignments/ANS-05-R1B.md) resolved F-01 and F-05–F-08. Re-review
+  identified five residual findings (R1B-01–05) related to F-02–F-04.
+- **R2 and R3:** [R2](assignments/ANS-05-R2.md) resolved R1B-01 and R1B-03–05
+  through source validation, manifest checks and documented manual recovery.
+  R1B-02 remained open: truncated, backdated evidence could hide a newer
+  failure. [R3](assignments/ANS-05-R3.md) blocked those cases, but independent
+  review reproduced obsolete reuse with duplicate identifiers and timestamps.
+- **R4 and final review:** The Product Owner approved [R4](assignments/ANS-05-R4.md),
+  replacing historical lookup, chronological ordering and manual recovery
+  with `review/anslag/current.json`. Only the referenced actual execution per
+  check can qualify. Historical manifests and logs remain available for inspection.
+  Independent replay confirmed R1B-02 resolved. Review also confirmed locking,
+  pre-execution invalidation, atomic publication, interruption safety and
+  preservation of unaffected references with `--only`.
+- **ANS-04 F-06:** Resolved. Abnormal termination and incomplete drain now
+  retain both diagnostics and record incomplete evidence, with a regression
+  test for the combined condition.
+- **Verification:** R4 passed all three project checks, 68 targeted tests and
+  subtests, and 179 race tests and subtests. Windows amd64 cross-build, vet
+  and test compilation passed. Windows and Go 1.26 runtime remain unverified;
+  the privileged foreign-owner test was skipped. Evidence stays under `review/`.
+- **Remaining MVP work:** Baseline comparison, review preparation and export.
+- **Next activity:** ANS-06 — Review Preparation.

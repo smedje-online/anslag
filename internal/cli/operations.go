@@ -22,43 +22,68 @@ type configurationState struct {
 type detailedStatus struct {
 	gitrepo.Status
 	configurationState
-	TrustError string `json:"trust_error,omitempty"`
+	TrustError string                        `json:"trust_error,omitempty"`
+	Evidence   *verification.EvidenceSummary `json:"evidence,omitempty"`
 }
 
 type compactStatus struct {
 	gitrepo.Summary
 	configurationState
+	Evidence *verification.EvidenceSummary `json:"evidence,omitempty"`
 }
 
 func inspectStatus(inv invocation) (any, *commandError) {
-	status, err := gitrepo.Inspect()
-	if err != nil {
-		return nil, statusError(err)
-	}
-	data := detailedStatus{Status: status, configurationState: configurationState{"missing", "not_applicable"}}
-	root, err := project.CanonicalRoot(status.Root)
-	if err != nil {
-		return nil, &commandError{1, "Could not resolve the repository root: " + err.Error()}
-	}
-	cfg, err := project.Load(root)
+	data := detailedStatus{configurationState: configurationState{"missing", "not_applicable"}}
+	var inspection *verification.EvidenceInspection
 	var failure *commandError
-	switch {
-	case errors.Is(err, project.ErrMissing):
-		data.Configuration = false
-	case err != nil:
-		data.Validation = "invalid"
-		failure = &commandError{2, err.Error()}
-	default:
-		data.Configuration = true
+	var withIdentity bool
+	defer func() {
+		if inspection != nil {
+			inspection.Close()
+		}
+	}()
+	status, err := gitrepo.InspectWithIdentity(func(metadata gitrepo.Status) bool {
+		root, err := project.CanonicalRoot(metadata.Root)
+		if err != nil {
+			failure = &commandError{1, "Could not resolve the repository root: " + err.Error()}
+			return false
+		}
+		cfg, err := project.Load(root)
+		switch {
+		case errors.Is(err, project.ErrMissing):
+			return false
+		case err != nil:
+			data.Validation = "invalid"
+			failure = &commandError{2, err.Error()}
+			return false
+		}
 		data.Validation = "valid"
 		data.Trust, _, failure = trustState(root, cfg.Checksum)
 		if failure != nil {
 			data.TrustError = failure.Message
 			failure = nil // Repository status is still available.
 		}
+		inspection = verification.PrepareEvidence(version, root, cfg, data.Trust == "authorised")
+		withIdentity = inspection.NeedsIdentity(metadata)
+		return withIdentity
+	})
+	if err != nil {
+		return nil, statusError(err)
+	}
+	if failure != nil && failure.ExitCode == 1 {
+		return nil, failure
+	}
+	data.Status = status
+	if data.Validation == "missing" {
+		data.Configuration = false
+	}
+	if inspection != nil {
+		data.Configuration = true
+		summary := inspection.Summary(status, withIdentity, inv.verbose)
+		data.Evidence = &summary
 	}
 	if inv.json && !inv.verbose {
-		return compactStatus{data.Summary, data.configurationState}, failure
+		return compactStatus{data.Summary, data.configurationState, data.Evidence}, failure
 	}
 	return data, failure
 }
@@ -137,6 +162,7 @@ func verify(ctx context.Context, inv invocation, stdin io.Reader, stderr io.Writ
 			return nil, &commandError{2, fmt.Sprintf("Unknown verification ID %q. Check anslag.yaml.", inv.only)}
 		}
 	}
+	options := verification.Options{Version: version, Force: inv.force, Verbose: inv.verbose}
 	if !inv.trustOnce {
 		state, store, failure := trustState(root, cfg.Checksum)
 		if failure != nil {
@@ -150,6 +176,10 @@ func verify(ctx context.Context, inv invocation, stdin io.Reader, stderr io.Writ
 				return nil, failure
 			}
 		}
+		options.TrustCurrent = func() bool {
+			state, err := store.State(root, cfg.Checksum)
+			return err == nil && state == "authorised"
+		}
 	}
 	if failure := unchanged(root, cfg); failure != nil {
 		return nil, failure
@@ -158,14 +188,20 @@ func verify(ctx context.Context, inv invocation, stdin io.Reader, stderr io.Writ
 	if inv.verbose && !inv.json {
 		live = stderr
 	}
-	report, err := verification.Run(ctx, root, checks, inv.verbose, live)
+	report, err := verification.Run(ctx, root, cfg, checks, options, live)
+	if errors.Is(err, verification.ErrConfigChanged) || errors.Is(err, verification.ErrTrustChanged) {
+		return nil, &commandError{2, err.Error()}
+	}
 	if err != nil {
 		return report, &commandError{3, err.Error()}
 	}
-	if report.LiveError != "" && report.Counts.Cancelled+report.Counts.Skipped == 0 {
+	if report.LiveError != "" && !report.Interrupted && report.Counts.Cancelled+report.Counts.Skipped == 0 {
 		return report, &commandError{3, report.LiveError}
 	}
-	if report.Counts.Passed != report.Counts.Selected {
+	if report.Interrupted && report.Counts.Passed == report.Counts.Selected {
+		return report, &commandError{1, "Verification was cancelled before it completed."}
+	}
+	if report.Interrupted || report.Counts.Passed != report.Counts.Selected {
 		return report, &commandError{1, "Not all selected verifications passed."}
 	}
 	return report, nil
