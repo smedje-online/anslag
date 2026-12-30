@@ -11,10 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/smedje-online/anslag/internal/fingerprint"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -27,6 +29,12 @@ var ErrMissing = errors.New("anslag.yaml was not found at the repository root")
 type Config struct {
 	Checksum string
 	Checks   []Check
+	Inputs   Inputs
+}
+
+type Inputs struct {
+	Files       []string
+	Environment []string
 }
 
 type Check struct {
@@ -34,6 +42,7 @@ type Check struct {
 	Command string   `json:"command"`
 	Args    []string `json:"args"`
 	Timeout int64    `json:"timeout_seconds"`
+	Reuse   bool     `json:"reuse"`
 }
 
 func CanonicalRoot(path string) (string, error) {
@@ -61,7 +70,7 @@ func Load(root string) (Config, error) {
 	if err != nil || !info.Mode().IsRegular() {
 		return Config{}, errors.New("anslag.yaml must resolve to a readable regular file within the repository")
 	}
-	file, err := openRegular(dir, configName, info)
+	file, err := fingerprint.OpenRegular(dir, configName, info)
 	if err != nil {
 		return Config{}, fmt.Errorf("open %s: %w", configName, err)
 	}
@@ -88,7 +97,7 @@ func parseConfig(data []byte) (Config, error) {
 	if len(doc.Content) != 1 {
 		return Config{}, errors.New("anslag.yaml must contain a configuration mapping")
 	}
-	fields, err := mapping(doc.Content[0], "version", "verification")
+	fields, err := mapping(doc.Content[0], "version", "verification", "inputs")
 	if err != nil {
 		return Config{}, fmt.Errorf("anslag.yaml: %w", err)
 	}
@@ -102,6 +111,12 @@ func parseConfig(data []byte) (Config, error) {
 		return Config{}, errors.New("anslag.yaml: verification must be a non-empty list")
 	}
 	cfg := Config{Checksum: fmt.Sprintf("%x", sha256.Sum256(data))}
+	if inputs, ok := fields["inputs"]; ok {
+		cfg.Inputs, err = parseInputs(inputs)
+		if err != nil {
+			return Config{}, fmt.Errorf("anslag.yaml: inputs: %w", err)
+		}
+	}
 	seen := make(map[string]bool)
 	for i, entry := range list.Content {
 		check, err := parseCheck(entry)
@@ -119,15 +134,67 @@ func parseConfig(data []byte) (Config, error) {
 
 var idPattern = regexp.MustCompile(`^[a-z0-9_-]+$`)
 var decimalPattern = regexp.MustCompile(`^[+-]?(0|[1-9][0-9]*)$`)
+var environmentName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+func ValidCheckID(id string) bool {
+	return idPattern.MatchString(id)
+}
+
+func parseInputs(node *yaml.Node) (Inputs, error) {
+	fields, err := mapping(node, "files", "environment")
+	if err != nil {
+		return Inputs{}, err
+	}
+	var inputs Inputs
+	for _, field := range []struct {
+		name string
+		dest *[]string
+	}{
+		{"files", &inputs.Files},
+		{"environment", &inputs.Environment},
+	} {
+		list, ok := fields[field.name]
+		if !ok {
+			continue
+		}
+		if !nodeIs(list, yaml.SequenceNode, "!!seq") {
+			return Inputs{}, fmt.Errorf("%s must be a list of strings", field.name)
+		}
+		seen := make(map[string]bool)
+		for _, item := range list.Content {
+			if !nodeIs(item, yaml.ScalarNode, "!!str") {
+				return Inputs{}, fmt.Errorf("%s must contain only strings", field.name)
+			}
+			value, key := item.Value, item.Value
+			if field.name == "files" {
+				if _, err := filepath.Localize(value); err != nil || value == "." ||
+					strings.ContainsAny(value, "\\:\x00") {
+					return Inputs{}, errors.New("files must contain repository-relative slash-separated file paths")
+				}
+			} else if !environmentName.MatchString(value) {
+				return Inputs{}, errors.New("environment must contain portable environment variable names")
+			}
+			if runtime.GOOS == "windows" {
+				key = strings.ToUpper(key)
+			}
+			if seen[key] {
+				return Inputs{}, fmt.Errorf("%s contains a duplicate entry", field.name)
+			}
+			seen[key] = true
+			*field.dest = append(*field.dest, value)
+		}
+	}
+	return inputs, nil
+}
 
 func parseCheck(entry *yaml.Node) (Check, error) {
 	check := Check{Args: []string{}, Timeout: DefaultTimeout}
-	fields, err := mapping(entry, "id", "command", "args", "timeout")
+	fields, err := mapping(entry, "id", "command", "args", "timeout", "reuse")
 	if err != nil {
 		return check, err
 	}
 	id, command := fields["id"], fields["command"]
-	if !nodeIs(id, yaml.ScalarNode, "!!str") || !idPattern.MatchString(id.Value) {
+	if !nodeIs(id, yaml.ScalarNode, "!!str") || !ValidCheckID(id.Value) {
 		return check, errors.New("id must be a non-empty string containing only lowercase ASCII letters, digits, hyphens and underscores")
 	}
 	if !nodeIs(command, yaml.ScalarNode, "!!str") || strings.TrimSpace(command.Value) == "" || strings.ContainsRune(command.Value, 0) {
@@ -151,6 +218,13 @@ func parseCheck(entry *yaml.Node) (Check, error) {
 			return check, errors.New("timeout must be a positive integer in seconds that fits a Go duration")
 		}
 		check.Timeout = seconds
+	}
+	if reuse, ok := fields["reuse"]; ok {
+		value := strings.ToLower(reuse.Value)
+		if !nodeIs(reuse, yaml.ScalarNode, "!!bool") || value != "true" && value != "false" {
+			return check, errors.New("reuse must be true or false (an unquoted boolean)")
+		}
+		check.Reuse = value == "true"
 	}
 	return check, nil
 }

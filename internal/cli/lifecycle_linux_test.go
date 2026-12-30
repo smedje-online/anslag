@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -92,7 +93,7 @@ func TestNonzeroExitStopsUndrainedGroup(t *testing.T) {
 	report := verificationJSON(t, context.Background(), 1, "--trust-once")
 	if len(report.Results) != 2 || report.Results[0].Outcome != verification.Fail ||
 		report.Results[0].ExitCode == nil || *report.Results[0].ExitCode != 7 || report.Results[1].Outcome != verification.Pass ||
-		!strings.Contains(report.Results[0].Message, "drain limit") {
+		report.Results[0].EvidenceComplete || !strings.Contains(report.Results[0].Message, "drain limit") {
 		t.Fatalf("unexpected drain result: %+v", report)
 	}
 	var leader, descendant int
@@ -104,6 +105,31 @@ func TestNonzeroExitStopsUndrainedGroup(t *testing.T) {
 			t.Fatalf("descendant %d survived the drain limit", descendant)
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestAbnormalExitRetainsDiagnosticAndDrainWarning(t *testing.T) {
+	repo := gitFixture(t)
+	repo.init()
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("POSIX shell is unavailable")
+	}
+	check := fixtureCheck(t, "signalled", "pass")
+	check.Command = sh
+	check.Args = []string{"-c", `sleep 4 & kill -TERM "$$"`}
+	setChecks(t, repo, check)
+	report := verificationJSON(t, context.Background(), 1, "--trust-once")
+	result := report.Results[0]
+	if result.Outcome != verification.Error || result.ExitCode != nil || result.EvidenceComplete ||
+		!strings.Contains(result.Message, "signal: terminated") || strings.Count(result.Message, "drain limit") != 1 ||
+		len(result.Warnings) != 1 || result.Warnings[0].Code != "OUTPUT_DRAIN_INCOMPLETE" {
+		t.Fatalf("lost or duplicated abnormal termination or drain evidence: %+v", result)
+	}
+	data := readFixtureFile(t, repo.root, report.EvidenceDirectory+"/manifest.json")
+	if !strings.Contains(data, `"process_status": "signal: terminated"`) ||
+		!strings.Contains(data, `"evidence_complete": false`) || !strings.Contains(data, `"outcome": "ERROR"`) {
+		t.Fatalf("unexpected manifest: %s", data)
 	}
 }
 

@@ -7,22 +7,30 @@ subdirectory. For example:
 
 ```yaml
 version: 1
+inputs:
+  files: [.env.test]
+  environment: [GOFLAGS, GOOS, GOARCH, GOTOOLCHAIN, CGO_ENABLED]
 verification:
   - id: build
     command: go
     args: ["build", "./..."]
+    reuse: true
   - id: race
     command: go
     args: ["test", "-race", "./..."]
     timeout: 300
+    reuse: false
 ```
 
 `version` must be the integer `1`. `verification` is a non-empty list in
 execution order. Each entry has a unique string `id` containing only lowercase
 ASCII letters, digits, hyphens and underscores; a non-blank string `command`
 identifying an executable; an optional list of strings `args` (default `[]`);
-and an optional positive integer `timeout` in seconds (default `120`, bounded
-by what a Go duration can represent). Use decimal integers and quote values
+an optional positive integer `timeout` in seconds (default `120`, bounded
+by what a Go duration can represent), and an optional boolean `reuse`
+(default `false`, use unquoted `true` or `false`). The optional `inputs`
+mapping declares project files and environment variable names for reuse.
+See the [input rules](evidence.md#project-inputs). Use decimal integers and quote values
 that YAML would otherwise interpret as numbers or booleans. Nulls, duplicate
 keys, unknown fields, aliases, anchors, merge keys and multiple documents
 are rejected. Anslag reads a file of up to 1 MiB. A configuration symlink must
@@ -88,7 +96,11 @@ grant or expand trust, including when using `--trust-once`.
 
 ## Execution and logs
 
-Checks run sequentially from the repository root, with the executable and
+Anslag processes checks sequentially. An authorised check with `reuse: true`
+can use intact evidence from its [current execution reference](evidence.md#current-execution-references)
+for the same project and executable state. `--force`
+(also with `--only <id>`) bypasses Anslag reuse. Caches in project tools
+continue to operate. Executed checks run from the repository root with the executable and
 arguments passed separately and no implicit shell. Bare executable names use
 `PATH`; explicit relative paths are resolved from the repository root.
 Windows batch files require an explicitly configured command interpreter.
@@ -128,7 +140,7 @@ Exit codes apply when the process can report a result; see
 the [broken-pipe limitation](cli.md#json-schema-1).
 
 Logs are in `review/anslag/evidence/<run-id>/<id>.stdout.log` and
-`<id>.stderr.log`. Long or Windows-reserved filenames use a safe alternate
+`<id>.stderr.log`. A reused result uses the original run's log files. Long or Windows-reserved filenames use a safe alternate
 name; results contain the actual references. Existing logs are never
 overwritten and symlinked evidence directories are rejected. Anslag's
 repository already ignores `review/`; configure an ignore rule before
@@ -140,8 +152,16 @@ bounded queue independent of log capture. A separate, short-lived output
 process can be stopped if the destination stalls. The final verbose report
 also has a bounded write, including when stdout and stderr share a pipe.
 When both destinations are blocked, the process exits without waiting for a
-reader; the authoritative logs remain available. There are no integrity
-manifests or evidence reuse yet.
+reader; the authoritative logs remain available. Presentation failures alone
+do not make evidence incomplete. ANS-04 F-06 is resolved: abnormal
+termination with incomplete draining retains the termination diagnostic,
+adds one drain warning, and marks the evidence incomplete.
+
+Compact text distinguishes executed, reused and skipped checks. Verbose
+output gives the execution reason or original run ID. **Reused runtime** is
+the sum of original actual durations of reused checks. It is separate from
+the duration of the current run. Underlying tool caching means it cannot
+measure time saved.
 
 ## JSON results
 
@@ -150,15 +170,27 @@ The schema-1 envelope has `schema_version`, `command`, `ok` and either
 `error` has `exit_code` and `message`. No progress, prompt or raw stream data
 is emitted in JSON mode.
 
-For verification, `data` contains `run_id`, `duration_ms`, `evidence_directory`,
+An executed check may report `PASS` but have `evidence_complete: false` if
+final validation found a changed or missing log. The run reports a
+technical storage error and the result cannot be reused.
+
+For verification, `data` contains `run_id`, `duration_ms`, `reused_runtime_ms`, `evidence_directory`,
 `counts` (`selected`, `passed`, `failed`, `errors`, `timed_out`, `cancelled`,
-`skipped`) and ordered `results`. Each result has `id`, `outcome`,
-`duration_ms`, and when available `exit_code`, `message`, `diagnostic`,
-`stdout_log` and `stderr_log`. `evidence_directory` is relative to the
-repository root and is present once the run directory is created. Join it
-with the individual log filenames to locate the logs. Both JSON modes use
-this same convention. With `--verbose`, `data` also has `working_directory` and each
-result includes `execution` (configured executable, args, ID and timeout).
+`skipped`, `executed`, `reused`) and ordered `results`. Each result has
+`id`, `outcome`, `execution` (`executed`, `reused`, or `skipped`),
+`duration_ms`, `evidence_complete`, and applicable `source_run_id`,
+`exit_code`, `message`, `diagnostic`, `stdout_log`, `stderr_log` and
+`warnings`. Warnings at run and result level have a stable `code` and
+human-readable `message`. With `--verbose`, `data` also has `working_directory`;
+each result adds `check` (configured command, arguments, ID, timeout and
+reuse setting) and, when considered, `reuse_decision`.
+
+`evidence_directory` is relative to the repository root. For executed
+results, join it to the log filename. For reused results, replace its final
+`run_id` component with `source_run_id` before joining the log filename. Both
+JSON modes use the same convention. A reused result's `duration_ms` is the
+original actual duration. See the [evidence guide](evidence.md) for examples
+and validity rules.
 Results do not include checks excluded by `--only`.
 
 `trust --list --json` returns `data.records` with each record's `root`,

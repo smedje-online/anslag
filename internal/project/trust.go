@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/smedje-online/anslag/internal/fingerprint"
 )
 
 const trustName = "trust.json"
@@ -166,7 +168,7 @@ func readTrust(dir *os.Root) ([]TrustRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	file, err := openRegular(dir, trustName, info)
+	file, err := fingerprint.OpenRegular(dir, trustName, info)
 	if err != nil {
 		return nil, err
 	}

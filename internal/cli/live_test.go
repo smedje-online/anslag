@@ -83,6 +83,9 @@ func TestBlockedOrFailedLiveOutput(t *testing.T) {
 			if size := len(readLog(t, repo, report, report.Results[0].StdoutLog)); size != 1<<20 {
 				t.Fatalf("authoritative stdout size = %d", size)
 			}
+			if !report.Results[0].EvidenceComplete {
+				t.Fatalf("live presentation failure marked complete authoritative logs incomplete: %+v", report.Results[0])
+			}
 			stderr := readLog(t, repo, report, report.Results[0].StderrLog)
 			if !strings.Contains(stderr, "captured stderr") && mode != "failed destination" ||
 				mode == "failed destination" && len(stderr) <= 2000 {

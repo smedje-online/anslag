@@ -57,6 +57,17 @@ func TestConfigurationValidation(t *testing.T) {
 		{"ambiguous octal", "version: 1\nverification: [{id: x, command: go, timeout: 0120}]", "timeout"},
 		{"unknown check key", "version: 1\nverification: [{id: x, command: go, cwd: ..}]", "unknown field"},
 		{"anchors and alias", "version: 1\nverification: [&a {id: x, command: go}, *a]", "anchor or alias"},
+		{"reuse string", "version: 1\nverification: [{id: x, command: go, reuse: 'true'}]", "unquoted boolean"},
+		{"reuse numeric", "version: 1\nverification: [{id: x, command: go, reuse: 1}]", "unquoted boolean"},
+		{"reuse YAML 1.1", "version: 1\nverification: [{id: x, command: go, reuse: yes}]", "unquoted boolean"},
+		{"reuse null", "version: 1\nverification: [{id: x, command: go, reuse: null}]", "unquoted boolean"},
+		{"inputs unknown", "version: 1\ninputs: {paths: []}\nverification: [{id: x, command: go}]", "unknown field"},
+		{"inputs null", "version: 1\ninputs: null\nverification: [{id: x, command: go}]", "expected a mapping"},
+		{"outside input", "version: 1\ninputs: {files: [../secret]}\nverification: [{id: x, command: go}]", "repository-relative"},
+		{"absolute input", "version: 1\ninputs: {files: [/secret]}\nverification: [{id: x, command: go}]", "repository-relative"},
+		{"invalid environment name", "version: 1\ninputs: {environment: [A=B]}\nverification: [{id: x, command: go}]", "portable environment"},
+		{"duplicate environment name", "version: 1\ninputs: {environment: [A, A]}\nverification: [{id: x, command: go}]", "duplicate"},
+		{"non-string input", "version: 1\ninputs: {files: [true]}\nverification: [{id: x, command: go}]", "only strings"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			_, err := parseConfig([]byte(test.yaml))
@@ -64,5 +75,20 @@ func TestConfigurationValidation(t *testing.T) {
 				t.Fatalf("error = %v, want %q", err, test.want)
 			}
 		})
+	}
+}
+
+func TestConfigurationReuseAndInputs(t *testing.T) {
+	cfg, err := parseConfig([]byte(`version: 1
+inputs: {files: [.env.test, config/test.json], environment: [GOOS, GOARCH]}
+verification:
+  - {id: opted-in, command: go, reuse: true}
+  - {id: opted-out, command: go, reuse: false}
+  - {id: default, command: go}
+`))
+	want := Inputs{Files: []string{".env.test", "config/test.json"}, Environment: []string{"GOOS", "GOARCH"}}
+	if err != nil || len(cfg.Checks) != 3 || !cfg.Checks[0].Reuse || cfg.Checks[1].Reuse || cfg.Checks[2].Reuse ||
+		!reflect.DeepEqual(cfg.Inputs, want) {
+		t.Fatalf("unexpected reuse configuration: %+v (%v)", cfg, err)
 	}
 }

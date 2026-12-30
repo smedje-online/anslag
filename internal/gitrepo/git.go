@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -86,25 +87,33 @@ func (g git) run(args ...string) (string, error) {
 }
 
 func (g git) runWithInput(input string, args ...string) (string, error) {
+	var out bytes.Buffer
+	if err := g.read(input, &out, args...); err != nil {
+		return "", err
+	}
+	return out.String(), nil
+}
+
+func (g git) read(input string, out io.Writer, args ...string) error {
 	cmd := exec.Command(g.path, append([]string{"--no-pager", "--no-optional-locks"}, args...)...)
 	cmd.Dir, cmd.Env = g.dir, g.env
 	if input != "" {
 		cmd.Stdin = strings.NewReader(input)
 	}
 	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	cmd.Stderr, cmd.Stdout = &stderr, out
+	err := cmd.Run()
 	var exit *exec.ExitError
 	switch {
 	case errors.As(err, &exit):
-		return "", &gitFailure{exit.ExitCode(), stderr.String()}
+		return &gitFailure{exit.ExitCode(), stderr.String()}
 	case err != nil:
-		return "", &gitFailure{-1, stderr.String()}
+		return &gitFailure{-1, stderr.String()}
 	case stderr.Len() != 0:
 		// Git can warn about incomplete results while returning zero.
-		return "", &gitFailure{0, stderr.String()}
+		return &gitFailure{0, stderr.String()}
 	default:
-		return string(out), nil
+		return nil
 	}
 }
 

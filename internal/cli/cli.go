@@ -39,11 +39,11 @@ const versionHelp = `Usage: anslag version [--help] [--json]
 
 const statusHelp = `Usage: anslag status [--help] [--json] [--verbose]
 
-Show Git changes, configuration validation and verification authorisation.
+Show Git changes, configuration, verification authorisation and evidence availability.
 
   --help     Show this help.
   --json     Show the result as JSON.
-  --verbose  Include the root and changed paths; show the full revision in text.
+  --verbose  Include changed paths and individual evidence decisions.
 `
 
 const trustHelp = `Usage: anslag trust [--help]
@@ -56,11 +56,12 @@ const trustHelp = `Usage: anslag trust [--help]
 Without options, display and confirm the current configuration interactively.
 `
 
-const verifyHelp = `Usage: anslag verify [--only <id>] [--trust-once] [--json] [--verbose] [--help]
+const verifyHelp = `Usage: anslag verify [--only <id>] [--force] [--trust-once] [--json] [--verbose] [--help]
 
-Run authorised commands from anslag.yaml in configuration order.
+Execute or reuse authorised checks from anslag.yaml in configuration order.
 
   --only <id>  Run only the check with the given ID.
+  --force      Bypass Anslag evidence reuse; project tool caches still apply.
   --trust-once Explicitly authorise the current configuration for this run only.
   --json       Show a JSON result without prompting or streaming command output.
   --verbose    Stream command output in text mode; add execution details in JSON.
@@ -74,6 +75,7 @@ type invocation struct {
 	list      bool
 	revoke    bool
 	trustOnce bool
+	force     bool
 	only      string
 }
 
@@ -101,6 +103,8 @@ func parse(args []string) (invocation, string) {
 			inv.revoke = true
 		case arg == "--trust-once":
 			inv.trustOnce = true
+		case arg == "--force":
+			inv.force = true
 		case arg == "--only" || strings.HasPrefix(arg, "--only="):
 			if onlySet {
 				setProblem("--only can be supplied only once. Run anslag verify --help.")
@@ -124,8 +128,8 @@ func parse(args []string) (invocation, string) {
 	switch {
 	case inv.verbose && inv.command != "status" && inv.command != "verify":
 		setProblem("--verbose is only supported for status and verify. Run anslag --help.")
-	case (onlySet || inv.trustOnce) && inv.command != "verify":
-		setProblem("--only and --trust-once are only supported for verify. Run anslag verify --help.")
+	case (onlySet || inv.trustOnce || inv.force) && inv.command != "verify":
+		setProblem("--only, --force and --trust-once are only supported for verify. Run anslag verify --help.")
 	case (inv.list || inv.revoke) && inv.command != "trust":
 		setProblem("--list and --revoke are only supported for trust. Run anslag trust --help.")
 	case inv.list && inv.revoke:
@@ -340,6 +344,12 @@ func writeStatus(out io.Writer, status detailedStatus, verbose bool) {
 	}
 	if verbose && status.TrustError != "" {
 		fmt.Fprintf(out, "%-15s%s\n", "Trust error", display(status.TrustError))
+	}
+	if status.Evidence != nil {
+		fmt.Fprintf(out, "%-15s%d/%d reusable\n", "Evidence", status.Evidence.Reusable, status.Evidence.Selected)
+		for _, check := range status.Evidence.Checks {
+			fmt.Fprintf(out, "  %-12s %-11s %s\n", check.ID, check.Class, display(check.Reason))
+		}
 	}
 }
 

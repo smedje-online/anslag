@@ -23,6 +23,22 @@ and next action so a new session can resume.
 
 ## Verification authorisation
 
+For routine development checks, use the installed `anslag status` and
+`anslag verify` with the existing authorised project configuration. Keep a
+candidate build separate under `review/`, and use it to test new CLI behaviour.
+Start with the compact result and inspect individual logs when needed. Add
+targeted uncached, race, platform or candidate checks where they cover
+something the routine workflow does not. Use manual checks if Anslag is
+unavailable or unsuitable for a particular check.
+
+Before generating local Go probes, establish the module boundary in a
+fresh checkout: create the ignored `review/go.mod` if absent, with module
+`anslag-local-review` and `go 1.26.0`. See the
+[checkout setup](README.md#local-review-artifact-isolation). Git ignore
+rules do not exclude Go packages from `go ... ./...`. Put future
+standalone Go diagnostic programs in underscore-prefixed directories
+under `review/`, and preserve existing review artifacts.
+
 Development assistants may use existing valid authorisations and propose
 changes to `anslag.yaml`. Obtain explicit user authority before creating or
 expanding an authorisation. Do not grant yourself trust through interactive

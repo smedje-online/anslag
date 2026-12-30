@@ -85,7 +85,8 @@ func readMetadata(client git, status *Status) (metadata, error) {
 	return meta, err
 }
 
-func scan(client git, meta metadata, root string, head *string) ([]Change, error) {
+func scan(client git, meta metadata, status *Status, identity, porcelain bool) ([]Change, error) {
+	root, head := status.Root, status.Head
 	tempFailure := &Problem{Internal, "Could not create temporary Git metadata. Check the temporary directory location and permissions."}
 	snapshotFailure := &Problem{Inspection, "Could not read the Git index or repository metadata. Check the repository and file permissions."}
 	tempRoot, err := filepath.EvalSymlinks(os.TempDir())
@@ -147,6 +148,12 @@ func scan(client git, meta metadata, root string, head *string) ([]Change, error
 	}
 	if err := validateComparison(client, clientArgs, meta.filters); err != nil {
 		return nil, err
+	}
+	if identity {
+		status.Identity, status.IdentityError = treeDigest(client, clientArgs, status.Head, worktree)
+	}
+	if !porcelain {
+		return nil, nil
 	}
 	out, err := client.run(append(clientArgs, "status", "--porcelain=v2", "-z",
 		"--untracked-files=all", "--ignore-submodules=dirty", "--renames")...)

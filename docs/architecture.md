@@ -69,10 +69,11 @@ Store evidence as files under `review/anslag/`, with separate directories for
 evidence and exports. Assign each verification run a unique identifier and
 preserve previous results. Use JSON manifests and detailed local logs.
 
-ANS-04 implements the per-run directory and per-command stream logs only.
-Manifest generation, working-tree identity and reuse below describe future
-work. The verification runner takes an already authorised command selection;
-the CLI handles approval and uses the same validated snapshot for execution.
+ANS-05 implements versioned manifests, working-tree and input identity, and
+automatic reuse. The CLI handles authority. The runner receives an authorised
+selection and uses the same validated command snapshot for execution. The
+evidence reader evaluates original executions independently of presentation.
+See the [evidence guide](evidence.md) for storage, validity and limitations.
 
 Evidence must capture or reference:
 
@@ -97,15 +98,51 @@ These results never satisfy automatic reuse; run the check again when it is
 required and no successful, valid result can be reused.
 `anslag verify --force` explicitly bypasses reuse and requires authorised
 execution. Keep executed and reused results clearly distinguishable.
-Dependency-aware selective invalidation is deferred.
+Explicit inputs apply project-wide; dependency-aware selective invalidation
+is deferred.
+
+### Current reference decision
+
+On 2026-12-29, Lars Nysom approved [ANS-05-R4](../assignments/ANS-05-R4.md).
+The historical equivalent-state search, its chronological reconstruction
+and its recovery procedure are superseded. Those mechanisms let damaged
+history affect candidate ordering even when a newer actual result had
+already occurred. Historical manifests and logs now serve traceability;
+automatic reuse considers only the latest authoritative actual execution
+for each check, named by `review/anslag/current.json`.
+
+This supersedes the earlier prohibition on a persistent reference index.
+The map is a single replacement file, with no database or history scan.
+Clearing a reference before launch and publishing its replacement only
+after evidence publication prevents a failed or interrupted run
+from exposing an obsolete success. See [current execution references](evidence.md#current-execution-references)
+for locking, upgrade and validity rules.
+
+### Working tree identity decision
+
+The original [ANS-05.2](../assignments/ANS-05.md#6-ans-052--working-tree-identity)
+used Git's clean/changed classification to decide which tracked files to
+hash. ANS-05-REV F-01 demonstrated a same-size tracked rewrite with its
+original modification time restored: the fingerprint stayed the same,
+Anslag reused an obsolete PASS, and forced execution failed.
+
+On 2026-12-29, after the [R1A investigation](../assignments/ANS-05-R1A.md),
+Lars Nysom approved Model B with Model C as the fallback in
+[ANS-05-R1B](../assignments/ANS-05-R1B.md). Git still provides protected
+repository, revision, path and index discovery; Anslag hashes actual
+working-tree bytes even where Git reports no change. Unreliable identity
+prevents reuse while otherwise authorised execution remains possible.
+Evidence from the superseded fingerprint algorithm cannot qualify.
+
+R1A measured median complete fingerprint times of **5.52 ms versus 7.11 ms**
+for Anslag and **5.37 ms versus 8.36 ms** for Glimt: adds of **1.59 ms** and
+**2.99 ms** per scan, respectively. Nine warm repetitions per method on
+Linux amd64, local ext4/NVMe. Additional cost was approximately **24 ms**
+for 4,096 small tracked files and **29 ms** for a clean tracked 64 MiB file.
+Stricter Git stat settings still missed the same-second rewrite. These
+measurements do not characterise cold storage, network filesystems or
+untested platforms, and verification may require two scans.
 
 ## Open implementation details
 
-- Configuration schema extensions beyond the ANS-04 implementation.
-- How repository and working tree identity are represented and compared,
-  including how staged and unstaged content is captured.
-- Which environmental and dependency inputs must be tracked, how equivalence
-  and evidence integrity are established, and how to handle changes during a
-  run when determining validity.
-- Exact evidence and export directory names, run identifier format, checksum
-  choices, JSON manifest schema and log format.
+- Baseline comparison, review and export formats and layout.

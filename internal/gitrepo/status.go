@@ -12,8 +12,10 @@ import (
 
 type Status struct {
 	Summary
-	Root    string   `json:"root"`
-	Changes []Change `json:"changes"`
+	Root          string   `json:"root"`
+	Changes       []Change `json:"changes"`
+	Identity      string   `json:"-"`
+	IdentityError error    `json:"-"`
 }
 
 type Summary struct {
@@ -51,6 +53,27 @@ type Change struct {
 }
 
 func Inspect() (Status, error) {
+	return inspect(nil, true)
+}
+
+// InspectIdentity additionally fingerprints the same captured porcelain and
+// index state. An identity failure does not invalidate a reliable status.
+func InspectIdentity() (Status, error) {
+	return inspect(func(Status) bool { return true }, true)
+}
+
+// InspectTreeIdentity skips porcelain when only identity and refs are needed.
+func InspectTreeIdentity() (Status, error) {
+	return inspect(func(Status) bool { return true }, false)
+}
+
+// InspectWithIdentity runs ordinary status and, when needed, fingerprints
+// the same protected Git snapshot. The callback sees repository metadata.
+func InspectWithIdentity(needed func(Status) bool) (Status, error) {
+	return inspect(needed, true)
+}
+
+func inspect(needed func(Status) bool, porcelain bool) (Status, error) {
 	client, err := openGit()
 	if err != nil {
 		return Status{}, err
@@ -70,7 +93,8 @@ func Inspect() (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	changes, err := scan(client, meta, root, status.Head)
+	identity := needed != nil && needed(status)
+	changes, err := scan(client, meta, &status, identity, porcelain)
 	if err != nil {
 		return Status{}, err
 	}
