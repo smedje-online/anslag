@@ -74,25 +74,11 @@ func InspectWithIdentity(needed func(Status) bool) (Status, error) {
 }
 
 func inspect(needed func(Status) bool, porcelain bool) (Status, error) {
-	client, err := openGit()
+	client, meta, status, err := discover()
 	if err != nil {
 		return Status{}, err
 	}
-	// Native discovery and metadata reads must start in the same directory.
-	// A configured external worktree may itself contain a different repository.
-	client.dir, err = os.Getwd()
-	if err != nil {
-		return Status{}, &Problem{Inspection, "Could not locate the current directory. Run anslag status from the intended working tree."}
-	}
-	root, err := client.root()
-	if err != nil {
-		return Status{}, err
-	}
-	status := Status{Summary: Summary{Name: filepath.Base(root)}, Root: root}
-	meta, err := readMetadata(client, &status)
-	if err != nil {
-		return Status{}, err
-	}
+	root := status.Root
 	identity := needed != nil && needed(status)
 	changes, err := scan(client, meta, &status, identity, porcelain)
 	if err != nil {
@@ -112,6 +98,26 @@ func inspect(needed func(Status) bool, porcelain bool) (Status, error) {
 		status.Configuration = info.Mode().IsRegular() || info.Mode()&fs.ModeSymlink != 0
 	}
 	return status, nil
+}
+
+func discover() (git, metadata, Status, error) {
+	client, err := openGit()
+	if err != nil {
+		return git{}, metadata{}, Status{}, err
+	}
+	// Native discovery and metadata reads must start in the same directory.
+	// A configured external worktree may itself contain a different repository.
+	client.dir, err = os.Getwd()
+	if err != nil {
+		return git{}, metadata{}, Status{}, &Problem{Inspection, "Could not locate the current directory. Run anslag status from the intended working tree."}
+	}
+	root, err := client.root()
+	if err != nil {
+		return git{}, metadata{}, Status{}, err
+	}
+	status := Status{Summary: Summary{Name: filepath.Base(root)}, Root: root}
+	meta, err := readMetadata(client, &status)
+	return client, meta, status, err
 }
 
 func (counts *Counts) add(change Change) {

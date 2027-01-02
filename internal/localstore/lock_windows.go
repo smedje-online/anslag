@@ -1,4 +1,4 @@
-package verification
+package localstore
 
 import (
 	"os"
@@ -8,7 +8,7 @@ import (
 
 var lockFileEx = syscall.NewLazyDLL("kernel32.dll").NewProc("LockFileEx")
 
-func lockRun(file *os.File, exclusive bool) error {
+func lockFile(file *os.File, exclusive bool) error {
 	const immediately = 1
 	const exclusiveLock = 2
 	mode := uintptr(immediately)
@@ -24,4 +24,4 @@ func lockRun(file *os.File, exclusive bool) error {
 }
 
 // Windows does not support syncing an ordinary directory handle with File.Sync.
-func syncRunDirectory(_ *os.Root) error { return nil }
+func Sync(_ *os.Root) error { return nil }

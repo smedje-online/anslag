@@ -95,11 +95,17 @@ func (g git) runWithInput(input string, args ...string) (string, error) {
 }
 
 func (g git) read(input string, out io.Writer, args ...string) error {
+	var reader io.Reader
+	if input != "" {
+		reader = strings.NewReader(input)
+	}
+	return g.readFrom(reader, out, args...)
+}
+
+func (g git) readFrom(input io.Reader, out io.Writer, args ...string) error {
 	cmd := exec.Command(g.path, append([]string{"--no-pager", "--no-optional-locks"}, args...)...)
 	cmd.Dir, cmd.Env = g.dir, g.env
-	if input != "" {
-		cmd.Stdin = strings.NewReader(input)
-	}
+	cmd.Stdin = input
 	var stderr bytes.Buffer
 	cmd.Stderr, cmd.Stdout = &stderr, out
 	err := cmd.Run()

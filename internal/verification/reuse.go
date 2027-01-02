@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/smedje-online/anslag/internal/gitrepo"
+	"github.com/smedje-online/anslag/internal/localstore"
 	"github.com/smedje-online/anslag/internal/project"
 )
 
@@ -123,13 +124,17 @@ func revalidateSource(dir *os.Root, version string, state projectState, record e
 		return failure
 	}
 	original, found := source.actualResult(record.ID)
-	if !found || source.AnslagVersion != version || !source.State.same(state) || !original.ReuseEligible ||
-		!sameCheck(record.Check, original.Check) || original.Executable != record.Executable ||
-		original.Logs == nil || record.Logs == nil || *original.Logs != *record.Logs ||
-		record.DurationMS != original.DurationMS {
+	if !found || !matchesOriginal(source, version, state, original, record) {
 		return semanticEvidence(record.SourceRunID, "the original execution metadata changed during verification")
 	}
 	return verifyLogs(dir, record.SourceRunID, *record.Logs)
+}
+
+func matchesOriginal(source manifest, version string, state projectState, original, reused executionRecord) bool {
+	return source.AnslagVersion == version && source.State.same(state) && original.ReuseEligible &&
+		sameCheck(reused.Check, original.Check) && original.Executable == reused.Executable &&
+		original.Logs != nil && reused.Logs != nil && *original.Logs == *reused.Logs &&
+		reused.DurationMS == original.DurationMS
 }
 
 func sameCheck(a, b project.Check) bool {
@@ -180,7 +185,7 @@ func PrepareEvidence(version, root string, cfg project.Config, authorised bool) 
 	if !authorised || !hasReuse(cfg.Checks) {
 		return e
 	}
-	dir, err := openAnslagDirectory(root, false)
+	dir, err := localstore.OpenAnslag(root, false)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			e.lookup.failure = unavailableReferences()
@@ -188,7 +193,7 @@ func PrepareEvidence(version, root string, cfg project.Config, authorised bool) 
 		return e
 	}
 	defer dir.Close()
-	e.lookup.evidence, err = openStorageDirectory(dir, "evidence", false)
+	e.lookup.evidence, err = localstore.OpenDir(dir, "evidence", false)
 	if err == nil {
 		e.lock, err = openRunLock(e.lookup.evidence, false)
 	}

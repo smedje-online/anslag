@@ -22,6 +22,7 @@ dependencies.
 | Git operations | Inspect repository state and generate diffs through the Git CLI. |
 | Verification | Determine required checks, reuse valid evidence and run authorised checks when execution is needed. |
 | Evidence management | Store and retrieve run manifests and logs, and assess their validity for the current verification state. |
+| Review preparation | Record a baseline comparison, candidate identity and evidence references for independent review. |
 | Export | Assemble a standalone review package when explicitly requested. |
 | Reporting | Summarise repository state and verification results for human-readable and versioned JSON output. |
 
@@ -65,8 +66,8 @@ verification:
 
 ## Evidence and reuse
 
-Store evidence as files under `review/anslag/`, with separate directories for
-evidence and exports. Assign each verification run a unique identifier and
+Store local artifacts as files under `review/anslag/`, with separate directories
+for evidence, reviews and future exports. Assign each verification run a unique identifier and
 preserve previous results. Use JSON manifests and detailed local logs.
 
 ANS-05 implements versioned manifests, working-tree and input identity, and
@@ -143,6 +144,60 @@ Stricter Git stat settings still missed the same-second rewrite. These
 measurements do not characterise cold storage, network filesystems or
 untested platforms, and verification may require two scans.
 
+## Review material and revision publication
+
+ANS-06 reuses protected Git discovery and the content fingerprint. It builds a
+private Git index from the observed working-tree bytes and Git file modes. Raw
+blobs absent from the source index and HEAD are written only into temporary
+Git metadata; the real index, refs and object store are not modified. Diff
+generation consumes tree objects with filters, diff helpers and user and
+repository diff attributes disabled. Anslag applies each generated binary-safe
+patch to a separate private index and requires the reconstructed tree ID to
+match. The complete patch and its baseline commit therefore retain enough
+information for the next incremental comparison without permanent candidate
+objects or a repository copy.
+
+ANS-06-R1 makes `review/anslag/reviews/series.json` the shared authority
+for named series. Each checksummed entry binds the pinned baseline, latest
+revision and exact delivery manifest. The registry replaces the per-series
+ledgers used by the initial development build. Anslag reads finalised exact
+IDs directly; incremental patch sources are pinned by the preceding manifest
+checksum and checked against the series, baseline and revision.
+
+ANS-06-R2 adds a permanent reference at `revisions-<series>/R<number>.json`
+within the review store. A nonblocking filesystem lock serialises writers.
+The writer first syncs all staged material and records its exact reference
+in the registry. It then commits by atomically linking a synced reference
+file into the revision slot, which cannot replace an existing file. Only
+then does it rename the staged directory into its permanent location.
+
+Named lookup and publication check the registered slot and the immediately
+following slot by name. A successor reservation blocks a rolled-back
+registry; Anslag neither searches history nor reports the older revision as
+latest. If interruption leaves a registered pending delivery without its
+reservation, the next publication can finish that same delivery after
+checking its staging files and, where applicable, the preceding reservation.
+Readers cannot present it as published until the slot exists. Finalised
+deliveries remain addressable by exact ID. Only a new-series preflight
+examines directory names, to reject initialisation in the presence of
+existing material; it does not reconstruct authority.
+
+Existing named deliveries need an explicit, verified transition that
+reserves their original revisions. Use the corrected candidate for further
+writes. Review storage needs a local filesystem that supports hard links.
+Checksums detect inconsistent metadata. Coordinated rollback of the
+registry and all related reservation records is outside the MVP guarantee.
+
+On validation, Anslag regenerates the change inventory from the reconstructed
+Git trees using the same options as generation. Review schema 2 records
+classification as well as paths and statistics. Schema 1 deliveries keep
+their original fields and remain readable and verifiable.
+
+Verification references in a review pin the specific run manifest and, if
+reused, the original actual execution. Historic validation does not consult
+the mutable current reference file. Preparation, validation and showing a
+delivery have no product-acceptance side effects.
+
 ## Open implementation details
 
-- Baseline comparison, review and export formats and layout.
+- Standalone export formats and layout.

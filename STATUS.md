@@ -189,3 +189,43 @@ The previously accepted ANS-03 limitations still apply.
   the privileged foreign-owner test was skipped. Evidence stays under `review/`.
 - **Remaining MVP work:** Baseline comparison, review preparation and export.
 - **Next activity:** ANS-06 — Review Preparation.
+
+## ANS-06 — Review Preparation
+
+- **Completed:** Lars Nysom accepted ANS-06, including R1 and R2, on
+  2027-01-02. Final independent review recommendation: **Approved**.
+  All five findings are resolved. Version remains `0.1.0-dev`.
+- **Assignment:** [ANS-06](assignments/ANS-06.md), approved 2026-12-30,
+  Standard process. Implementation baseline:
+  `66fbeb969d135b2521d7b072ee68a02ef298b90a`.
+- **Available:** Local review preparation, optional authorised verification,
+  named revisions with pinned baselines, lossless incremental patches,
+  assignment references, historical display and validation. See the
+  [review CLI guide](docs/cli.md#local-review-preparation).
+- **Review history:** ANS-06-REV requested three changes, resolved in
+  [ANS-06-R1](assignments/ANS-06-R1.md). Focused re-review identified two
+  remaining issues, resolved in [ANS-06-R2](assignments/ANS-06-R2.md).
+  Final re-review approved R2 (`review-ans-06--hetemuzvazkygjyedwl2dks6uk`).
+- **Closure verification:** The staged candidate matched the approved R2 Git
+  tree before updating `STATUS.md` and `CHANGELOG.md`. R2's build, test and
+  vet evidence and all three assignment checksums validated. Detailed local
+  verification remains under `review/ANS-06/`.
+
+### ANS-06 finding dispositions
+
+| Finding | Final disposition |
+| --- | --- |
+| F-01 — Ignored replacements | Resolved in R1. Staged deletions remain in the patch; ignored local replacements stay out. |
+| F-02 — Review series authority | Resolved in R1. The shared registry pins named revisions, and finalised exact IDs remain accessible independently. |
+| F-03 — Semantic inventory validation | Resolved in R1. Complete and incremental inventories are checked against reconstructed Git changes. |
+| R1-01 — Registry rollback | Resolved in R2. Immutable reservations prevent duplicate revisions and detect registry-only rollback. |
+| R1-02 — Symlink-parent safeguard | Resolved in R2. Parent paths are checked before capture and fingerprint-only reads. |
+
+### ANS-06 closure decisions
+
+- Coordinated rollback of all local authority records remains outside the
+  MVP guarantee.
+- Windows and Go 1.26 runtime verification remain open.
+- Supplemental verification references are deferred to ANS-07.
+- Project evidence reuse remains disabled in `anslag.yaml`.
+- **Next activity:** Glimt pilot before ANS-07.
