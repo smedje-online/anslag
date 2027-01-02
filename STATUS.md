@@ -229,3 +229,5 @@ The previously accepted ANS-03 limitations still apply.
 - Supplemental verification references are deferred to ANS-07.
 - Project evidence reuse remains disabled in `anslag.yaml`.
 - **Next activity:** Glimt pilot before ANS-07.
+- **Pilot feedback:** See the [pilot feedback register](planning/PILOT_FEEDBACK.md)
+  for Glimt and future pilot observations.
