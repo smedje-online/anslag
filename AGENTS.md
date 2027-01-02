@@ -21,6 +21,12 @@ Keep local review artifacts under the root `review/` directory. When handing
 off work, record the working state, checks actually run, unresolved questions
 and next action so a new session can resume.
 
+Use the candidate's [`review`](docs/cli.md#local-review-preparation) command
+when the assignment calls for a local review delivery. Record the exact
+delivery ID and validation command in the handoff so later revisions do not
+change its target. Keep the delivery, series registry and referenced evidence
+intact. Review preparation does not record acceptance.
+
 ## Verification authorisation
 
 For routine development checks, use the installed `anslag status` and

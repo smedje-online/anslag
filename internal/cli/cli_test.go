@@ -54,6 +54,7 @@ func TestHelpAndVersionWithoutGit(t *testing.T) {
 		{"root help", []string{"--help"}, "Commands:"},
 		{"version help", []string{"version", "--help"}, "Usage: anslag version"},
 		{"status help", []string{"status", "--help"}, "Usage: anslag status"},
+		{"review help", []string{"review", "--help"}, "Usage: anslag review"},
 		{"version", []string{"version"}, "anslag 0.1.0-dev\n"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -61,10 +62,8 @@ func TestHelpAndVersionWithoutGit(t *testing.T) {
 			if code != 0 || !strings.Contains(out, test.want) || stderr != "" {
 				t.Fatalf("exit=%d, stdout=%q, stderr=%q", code, out, stderr)
 			}
-			for _, unavailable := range []string{" review ", " export "} {
-				if strings.Contains(out, unavailable) {
-					t.Fatalf("help advertises unavailable command: %s", out)
-				}
+			if strings.Contains(out, " export ") {
+				t.Fatalf("help advertises unavailable command: %s", out)
 			}
 		})
 	}
@@ -72,7 +71,7 @@ func TestHelpAndVersionWithoutGit(t *testing.T) {
 	if string(got.Data) != `{"version":"0.1.0-dev"}` {
 		t.Fatalf("version data: %s", got.Data)
 	}
-	for _, command := range []string{"anslag", "version", "status"} {
+	for _, command := range []string{"anslag", "version", "status", "review"} {
 		t.Run(command+" JSON help", func(t *testing.T) {
 			args := []string{"--json", "--help"}
 			if command != "anslag" {

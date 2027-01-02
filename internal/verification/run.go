@@ -16,7 +16,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/smedje-online/anslag/internal/fingerprint"
+	"github.com/smedje-online/anslag/internal/localstore"
 	"github.com/smedje-online/anslag/internal/project"
 )
 
@@ -91,12 +91,12 @@ func Run(ctx context.Context, root string, cfg project.Config, checks []project.
 	if options.Verbose {
 		report.Root = root
 	}
-	storage, err := openAnslagDirectory(root, true)
+	storage, err := localstore.OpenAnslag(root, true)
 	if err != nil {
 		return report, fmt.Errorf("open verification storage: %w", err)
 	}
 	defer storage.Close()
-	evidence, err := openStorageDirectory(storage, "evidence", true)
+	evidence, err := localstore.OpenDir(storage, "evidence", true)
 	if err != nil {
 		return report, fmt.Errorf("create verification logs: %w", err)
 	}
@@ -268,40 +268,7 @@ func Run(ctx context.Context, root string, cfg project.Config, checks []project.
 }
 
 func openRunLock(dir *os.Root, exclusive bool) (*os.File, error) {
-	const name = ".run.lock"
-	var file *os.File
-	var err error = os.ErrExist
-	flags := os.O_RDONLY
-	if exclusive {
-		flags = os.O_RDWR
-		file, err = dir.OpenFile(name, os.O_CREATE|os.O_EXCL|flags, 0600)
-	}
-	if errors.Is(err, os.ErrExist) {
-		info, statErr := dir.Lstat(name)
-		if statErr != nil {
-			return nil, statErr
-		}
-		if !info.Mode().IsRegular() {
-			return nil, errors.New("the evidence lock must be a regular file")
-		}
-		if !exclusive {
-			file, err = fingerprint.OpenRegular(dir, name, info)
-		} else if file, err = dir.OpenFile(name, flags, 0); err == nil {
-			actual, statErr := file.Stat()
-			if statErr != nil || !os.SameFile(info, actual) {
-				file.Close()
-				return nil, errors.New("evidence lock changed while opening it")
-			}
-		}
-	}
-	if err != nil {
-		return nil, err
-	}
-	if err := lockRun(file, exclusive); err != nil {
-		file.Close()
-		return nil, errors.New("another verification may be running; retry when evidence storage is available")
-	}
-	return file, nil
+	return localstore.Lock(dir, ".run.lock", exclusive)
 }
 
 func appendWarning(warnings []Warning, warning Warning) []Warning {

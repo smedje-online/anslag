@@ -31,6 +31,15 @@
 - Automatic reuse now validates only the latest actual execution for each
   check through `review/anslag/current.json`. Historical evidence is retained
   and is not searched for fallback candidates.
+- Added local `review` preparation, validation and historical summaries with
+  explicit baseline comparisons, binary-safe complete and incremental patches,
+  named revisions, and checksummed material and evidence references.
+- Review patches preserve staged deletions over ignored replacements. Named
+  reviews use a shared registry, and validation checks change inventories
+  against the reconstructed Git changes.
+- Named reviews reserve revision numbers immutably, so restoring an older
+  registry cannot hide a successor. Candidate capture also rejects symlink
+  parents on paths staged for deletion.
 
 ### ANS-05 — Evidence & Reuse
 
@@ -49,3 +58,16 @@
   See the [review history](STATUS.md#ans-05--evidence--reuse).
 - Verification limitations: Windows and Go 1.26 runtime remain unverified;
   the privileged foreign-owner test was skipped.
+
+### ANS-06 — Review Preparation
+
+- Lars Nysom accepted ANS-06, including R1 and R2, on 2027-01-02 following
+  final independent approval. All five findings are resolved. Version remains
+  `0.1.0-dev` and project evidence reuse remains disabled.
+- R1 resolved ignored replacements, missing series authority and semantic
+  inventory validation. R2 resolved registry rollback and symlink-parent
+  validation. See the [review history and dispositions](STATUS.md#ans-06--review-preparation).
+- Coordinated rollback of all local authority records remains outside the
+  MVP guarantee. Windows and Go 1.26 runtime verification remain open.
+- Supplemental verification references are deferred to ANS-07. The Glimt
+  pilot is next, before ANS-07.

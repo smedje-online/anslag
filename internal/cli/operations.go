@@ -145,6 +145,10 @@ func verify(ctx context.Context, inv invocation, stdin io.Reader, stderr io.Writ
 	if failure != nil {
 		return nil, failure
 	}
+	return verifyAtRoot(ctx, inv, root, stdin, stderr, interactive)
+}
+
+func verifyAtRoot(ctx context.Context, inv invocation, root string, stdin io.Reader, stderr io.Writer, interactive bool) (any, *commandError) {
 	cfg, err := project.Load(root)
 	if err != nil {
 		return nil, &commandError{2, err.Error()}
@@ -169,6 +173,9 @@ func verify(ctx context.Context, inv invocation, stdin io.Reader, stderr io.Writ
 			return nil, failure
 		}
 		if state != "authorised" {
+			if inv.command == "review" {
+				return nil, &commandError{2, trustExplanation(state) + " Run anslag trust interactively before using review --verify."}
+			}
 			if inv.json || !interactive {
 				return nil, &commandError{2, trustExplanation(state) + " Run anslag trust interactively or use explicit --trust-once authority."}
 			}

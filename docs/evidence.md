@@ -82,6 +82,18 @@ manifest identifies the fingerprint
 algorithm; the [superseded algorithm](architecture.md#working-tree-identity-decision)
 cannot qualify for reuse.
 
+When a path in HEAD is staged for deletion, its ignored local replacement
+stays out of review patches. The verification fingerprint still includes
+those local bytes because authorised checks can read them. Changing the
+replacement can make evidence stale even when the review patch is unchanged.
+ANS-06-R1 does not change the fingerprint algorithm or invalidate unaffected
+evidence.
+
+Identity observation rejects symlink parents before reading any observed
+path, including a HEAD path staged for deletion. This prevents using
+verification identity obtained through an unsupported directory link;
+the fingerprint for supported paths is unchanged.
+
 `status` preserves ordinary Git status semantics. It only computes content
 identity when there is authorisation, a reuse-enabled check and evidence
 requiring applicability evaluation. It still reports a Git-clean tree when
@@ -178,9 +190,35 @@ There is no expiry.
 Missing, stale, incomplete and invalid evidence cause execution if otherwise
 authorised. Missing referenced artifacts and integrity mismatches are
 reported with stable warnings. Damaged evidence is left in place; a
-fresh execution creates a new run. For future review/export, missing, stale
-or incomplete evidence will be disclosed, while compromised integrity will
-be a technical validation failure. Review and export are not yet implemented.
+fresh execution creates a new run.
+
+### Review evidence
+
+Ordinary [review preparation](cli.md#local-review-preparation) observes the
+current actual execution for each configured check, including checks that
+did not opt into reuse. Reading available evidence does not require
+execution authority. `review --verify` uses the existing verify pipeline
+and records the results of that invocation, including any reused checks
+and their original executions. Logs remain in their evidence directories.
+
+The review records outcome, execution kind, applicability, completeness and
+integrity separately. Missing evidence, unobservable current references
+during verification, stale state, incomplete capture and unsuccessful
+outcomes are disclosed. These do not alone cause ordinary preparation or
+validation to fail. A referenced run with no publication checksum is
+incomplete; a manifest or log previously bound by a review that is later
+missing or damaged is an integrity failure. An invalid current map prevents
+ordinary preparation; a fresh authorised verification can establish new
+references. Unrelated historical runs are not searched. A failing
+`review --verify` returns `1`, with review material when it can be safely
+prepared.
+
+Validation uses the exact run IDs and recorded manifest checksums, including
+original executions for reused results. It validates their logs and
+reassesses applicability without running checks. Changes to `current.json`
+do not change these references, and a damaged historical delivery is not
+repaired by subsequently running verification. `--show` presents the
+recorded observation without validating current source or evidence.
 
 ### Status classifications
 

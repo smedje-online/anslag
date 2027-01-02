@@ -30,6 +30,8 @@ func writeOperation(out io.Writer, data any, verbose bool) {
 		}
 	case verification.Report:
 		writeVerification(out, data, verbose)
+	case reviewResult:
+		writeReview(out, data, verbose)
 	}
 }
 

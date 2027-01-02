@@ -1,11 +1,11 @@
-package verification
+package localstore
 
 import (
 	"os"
 	"syscall"
 )
 
-func lockRun(file *os.File, exclusive bool) error {
+func lockFile(file *os.File, exclusive bool) error {
 	mode := syscall.LOCK_SH
 	if exclusive {
 		mode = syscall.LOCK_EX
@@ -13,7 +13,7 @@ func lockRun(file *os.File, exclusive bool) error {
 	return syscall.Flock(int(file.Fd()), mode|syscall.LOCK_NB)
 }
 
-func syncRunDirectory(dir *os.Root) error {
+func Sync(dir *os.Root) error {
 	file, err := dir.Open(".")
 	if err != nil {
 		return err

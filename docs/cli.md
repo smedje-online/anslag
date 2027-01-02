@@ -7,8 +7,8 @@ records the assignment.
 
 ## Current implementation (ANS-03)
 
-Anslag `0.1.0-dev` provides `anslag --help`, `version`, `status`, `trust`
-and `verify`. Run `anslag <command> --help` for command options. Help, status
+Anslag `0.1.0-dev` provides `anslag --help`, `version`, `status`, `trust`,
+`verify` and `review`. Run `anslag <command> --help` for command options. Help, status
 text and diagnostics are in English. Status reports configuration and
 authorisation (ANS-04) and evidence availability (ANS-05).
 
@@ -20,7 +20,7 @@ authorisation (ANS-04) and evidence availability (ANS-05).
 - `--json` selects JSON for results, help and invocation errors. Options can
   appear before or after a command; repeated options have the same effect as
   one. Only the exact flag spellings are accepted.
-- `--verbose` is valid for `status` and `verify`. Help takes precedence over executing
+- `--verbose` is valid for `status`, `verify` and `review`. Help takes precedence over executing
   a valid command; invalid arguments are still rejected with `--help`.
 - Success returns `0`, including dirty working trees, unborn branches and
   detached HEAD. When Anslag cannot reliably determine status within its
@@ -82,7 +82,7 @@ directory entry.
 ### JSON schema 1
 
 Stdout contains one JSON object. The envelope contains `schema_version` (the
-integer `1`), `command` (`version`, `status`, `trust`, `verify`, or `anslag`
+integer `1`), `command` (`version`, `status`, `trust`, `verify`, `review`, or `anslag`
 when there is no selected command), and `ok` (boolean). A success includes
 `data`. A failure includes `error` with `exit_code` (integer) and `message`
 (English text), and also includes `data` when results are available.
@@ -216,6 +216,11 @@ for configuration, interactions, reporting and log details.
 | `anslag verify --only <id>` | Verify only the selected check. |
 | `anslag verify --force` | Execute selected checks, bypassing Anslag evidence reuse. |
 | `anslag verify --trust-once` | Explicitly authorise the current configuration for one invocation. |
+| `anslag review --base <ref>` | Prepare local review material with available evidence. |
+| `anslag review --base <ref> --verify` | Also perform verification with existing authorisation. |
+| `anslag review --base <ref> --id <id>` | Publish the next revision of a named review series. |
+| `anslag review --validate <id>` | Validate material and compare the candidate to the current working tree. |
+| `anslag review --show <id>` | Read a recorded review summary as historical information. |
 
 ### Future MVP commands
 
@@ -223,8 +228,6 @@ The commands below are planned, not implemented.
 
 | Invocation | Responsibility |
 | --- | --- |
-| `anslag review --base <ref>` | Prepare review material against `<ref>` using existing evidence, without executing verification commands. |
-| `anslag review --base <ref> --verify` | Also perform verification using the evidence reuse and execution rules. |
 | `anslag export --base <ref>` | Create a standalone review package without executing verification commands. |
 
 ### Baseline comparison
@@ -234,6 +237,83 @@ revision to a commit and compares it directly against the current working tree.
 Include committed changes since that baseline, staged changes, unstaged changes,
 new non-ignored files and deleted files. Record the full resolved baseline
 commit SHA. The MVP does not automatically substitute a merge-base comparison.
+
+## Local review preparation
+
+```sh
+anslag review --base main --id ANS-06 --assignment assignments/ANS-06.md
+anslag review --validate ANS-06
+anslag review --show ANS-06 --verbose
+```
+
+Keep `review/` ignored. Each delivery gets its own directory under
+`review/anslag/reviews/` containing `manifest.json`, `manifest.sha256`,
+`summary.md`, `changes.json` and `complete.diff`. The review manifest has its
+own schema version and binds the candidate revision, working-tree identity,
+Git tree ID, evidence, assignments and material checksums. `changes.json`
+lists paths, change classifications and line counts, with binary paths
+counted separately. Renames are shown as deletion and addition for exact
+patch replay. Verbose output includes details and references; use the
+artifacts for patches and logs.
+
+- Use `--assignment` once per file. Supply repository-root-relative paths
+  even from a subdirectory. Assignment paths must name regular files and
+  cannot traverse links, Git metadata or generated Anslag storage. The
+  manifest retains paths and checksums; it does not embed their contents.
+- With `--id`, the first delivery pins the resolved baseline at `R0`. For
+  later deliveries, reuse the original argument or the pinned commit SHA.
+  The original argument still selects the pinned SHA after a branch moves.
+  A different argument is accepted only if it resolves to the same commit.
+  Use a new series for a different baseline. Series names are case
+  insensitive; use up to 64 ASCII letters, digits, hyphens or underscores,
+  starting with a letter or digit. The `review-` prefix reserves exact IDs.
+- Each `R1` and later also has `incremental.diff` from the preceding
+  published candidate. `complete.diff` always starts from the pinned
+  baseline. The candidate uses the final bytes on disk; if index and disk
+  differ at the same path, the patch shows the final working-tree content.
+  An ignored local replacement of a staged deletion stays out of the
+  patch, even if its bytes are identical to the deleted file. The
+  independent fingerprint still includes staged content, index identity
+  and the contents of HEAD paths that checks could read. CRLF and binary
+  file bytes are preserved; the patch is not
+  normalised through filters or text converters. Git's mode and symlink
+  settings determine the representable checkout modes.
+- `--show` and `--validate` accept a series name (latest published revision
+  in `review/anslag/reviews/series.json`) or a full exact review ID. Finalised
+  exact IDs remain accessible if series authority is missing or damaged.
+  Anslag refuses to reinitialise a series in that condition or use a
+  rolled-back registry when an immutable successor reservation exists.
+  `--show` reads
+  the recorded, checksummed summary; verbose mode also verifies the change
+  list against the recorded patches and requires their local Git sources.
+  Neither inspects the current candidate or checks the referenced evidence.
+  `--validate` checks
+  the candidate, assignments, patches and pinned verification references
+  and replays the patches against their recorded source trees, checking
+  the change inventory against the reconstructed Git changes. Candidate
+  changes and integrity failures return `1`. Validation never runs project
+  checks; `<id>` still resolves after the candidate changes.
+- Ordinary preparation observes available verification evidence without
+  executing checks. Add `--verify` to execute or reuse all configured checks
+  with existing authorisation. It never prompts for or records trust, and
+  does not accept `--trust-once`. See [review evidence](evidence.md#review-evidence).
+- `--json` uses the common envelope. `data.mode` is `prepare`, `validate` or
+  `historical`; `data.review` is the compact recorded summary. Verbose mode
+  replaces it with `data.manifest` and adds `data.paths`. Validation reports
+  its current evidence observation, when available, in `data.verification`,
+  separate from the recorded summary. Neither mode includes patch bodies,
+  logs or assignment contents.
+
+Review uses the same protected Git discovery and index inspection as status.
+Where a reliable content identity cannot be determined (for example
+unmerged entries, submodule entries in HEAD or the index, sparse checkouts,
+unsupported filters or paths that traverse symlink parents), preparation
+fails explicitly. The baseline and objects must be available locally.
+Capture and validation are observations of a live checkout, not filesystem
+snapshots; retry if another process is updating source, refs or index.
+One publisher may use review storage at a time; retry after a contention
+diagnostic. Checksums protect against damage and inconsistency; they are
+not signatures or proof of product acceptance.
 
 ## Output
 
@@ -285,5 +365,4 @@ is unchanged. Configuration trust is not a sandbox.
 
 ## Open implementation details
 
-- Reporting and option combinations for future `review` and `export` commands.
-- Exact contents and formats of review material and standalone export packages.
+- Reporting, option combinations and packaging for standalone export.

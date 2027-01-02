@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/smedje-online/anslag/internal/localstore"
 	"github.com/smedje-online/anslag/internal/project"
 )
 
@@ -25,7 +26,7 @@ type currentFile struct {
 
 func readCurrent(dir *os.Root) (currentFile, error) {
 	current := currentFile{SchemaVersion: currentSchema, Checks: make(map[string]string)}
-	body, err := readArtifact(dir, currentName, currentLimit)
+	body, err := localstore.Read(dir, currentName, currentLimit)
 	if errors.Is(err, fs.ErrNotExist) {
 		return current, nil
 	}
@@ -94,14 +95,14 @@ func writeCurrent(dir *os.Root, current currentFile) error {
 	// Each writer stages a new file beside current.json. An interrupted
 	// write cannot publish its temporary file or collide with a later writer.
 	temp := currentName + ".pending-" + strings.ToLower(rand.Text())
-	if err := writeSyncedFile(dir, temp, append(body, '\n')); err != nil {
+	if err := localstore.Write(dir, temp, append(body, '\n')); err != nil {
 		return err
 	}
 	defer dir.Remove(temp)
 	if err := dir.Rename(temp, currentName); err != nil {
 		return err
 	}
-	return syncRunDirectory(dir)
+	return localstore.Sync(dir)
 }
 
 func invalidCurrent(err error) decision {

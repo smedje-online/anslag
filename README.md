@@ -10,8 +10,8 @@ The name comes from traditional blacksmithing: a master smith uses a small
 hammer to indicate where a striker should deliver a heavier blow.
 
 Anslag provides a CLI for Linux and Windows with read-only Git working-tree
-status, authorised verification, and automatic reuse of eligible project
-checks with intact local evidence.
+status, authorised verification, automatic reuse of eligible project checks
+with intact local evidence, and local preparation of review material.
 
 ## Build and try it
 
@@ -72,6 +72,19 @@ git diff --check
 Git is required to exercise the repository integration tests. See
 [current CLI behaviour](docs/cli.md#current-implementation-ans-03) for output,
 inspection safeguards and limitations.
+
+## Prepare material for independent review
+
+```sh
+./review/bin/anslag review --base main --id ANS-06 --assignment assignments/ANS-06.md
+./review/bin/anslag review --validate ANS-06
+```
+
+Share the exact review ID, baseline and artifact location with a reviewer
+who has repository access. Use `review --show <id>` for a historical summary
+or `--validate <id>` to check the material against the current candidate.
+The [review CLI guide](docs/cli.md#local-review-preparation) describes pinned
+baselines, revisions, evidence and `--verify`.
 
 ### Local review artifact isolation
 

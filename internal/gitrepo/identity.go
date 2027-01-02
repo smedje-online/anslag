@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -21,6 +22,12 @@ type treeEntry struct {
 }
 
 func treeDigest(client git, args []string, head *string, root string) (string, error) {
+	return observeTree(client, args, head, root, nil)
+}
+
+type fileObserver func(*os.Root, string, string, bool, treeEntry) (string, error)
+
+func observeTree(client git, args []string, head *string, root string, observe fileObserver) (string, error) {
 	if head == nil {
 		return "", errors.New("a full Git revision is unavailable")
 	}
@@ -45,6 +52,7 @@ func treeDigest(client git, args []string, head *string, root string) (string, e
 	}
 	tracked := make(map[string]bool)
 	byPath := make(map[string]treeEntry)
+	index := make(map[string]treeEntry)
 	for _, entry := range committed {
 		tracked[entry.path], byPath[entry.path] = true, entry
 	}
@@ -52,6 +60,10 @@ func treeDigest(client git, args []string, head *string, root string) (string, e
 	fingerprint.Add(hash, TreeAlgorithm, root, *head, "staged-delta", delta)
 	blobs := make(map[string]string)
 	for _, entry := range staged {
+		if observe != nil && entry.stage != "0" {
+			return "", errors.New("resolve unmerged index entries before preparing a review")
+		}
+		index[entry.path] = entry
 		tracked[entry.path] = true
 		fingerprint.Add(hash, "index", entry.path, entry.mode, entry.object, entry.stage)
 		base := byPath[entry.path]
@@ -69,14 +81,23 @@ func treeDigest(client git, args []string, head *string, root string) (string, e
 		}
 		fingerprint.Add(hash, "staged-content", digest)
 	}
+	var untracked map[string]bool
+	if observe != nil {
+		untracked = make(map[string]bool)
+	}
 	for others != "" {
 		path, rest, ok := strings.Cut(others, "\x00")
 		if !ok || path == "" {
 			return "", errors.New("Git returned an incomplete untracked path")
 		}
 		others = rest
-		if _, exists := tracked[path]; !exists && !generatedEvidence(path) {
-			tracked[path] = false
+		if !generatedEvidence(path) {
+			if untracked != nil {
+				untracked[path] = true
+			}
+			if _, exists := tracked[path]; !exists {
+				tracked[path] = false
+			}
 		}
 	}
 	dir, err := os.OpenRoot(root)
@@ -89,8 +110,28 @@ func treeDigest(client git, args []string, head *string, root string) (string, e
 		paths = append(paths, path)
 	}
 	slices.Sort(paths)
+	parents := make(map[string]bool)
 	for _, path := range paths {
-		digest, err := worktreeFile(dir, path, tracked[path])
+		name, err := filepath.Localize(path)
+		if err == nil {
+			err = checkParents(dir, filepath.Dir(name), parents)
+		}
+		if err != nil {
+			return "", fmt.Errorf("could not fingerprint Git path %q: %w", path, err)
+		}
+		var digest string
+		if observe == nil || index[path].object == "" && !untracked[path] {
+			// A path removed from the index must qualify as untracked
+			// before its on-disk bytes can enter a patch. Still hash the
+			// HEAD path for evidence: checks may read a local replacement.
+			digest, _, err = observeFile(dir, name, tracked[path], nil)
+		} else {
+			entry := index[path]
+			if entry.object == "" {
+				entry = byPath[path]
+			}
+			digest, err = observe(dir, path, name, tracked[path], entry)
+		}
 		if err != nil {
 			return "", fmt.Errorf("could not fingerprint Git path %q: %w", path, err)
 		}
@@ -102,7 +143,8 @@ func treeDigest(client git, args []string, head *string, root string) (string, e
 func generatedEvidence(path string) bool {
 	return path == "review/anslag/current.json" ||
 		strings.HasPrefix(path, "review/anslag/current.json.pending-") ||
-		strings.HasPrefix(path, "review/anslag/evidence/")
+		strings.HasPrefix(path, "review/anslag/evidence/") ||
+		strings.HasPrefix(path, "review/anslag/reviews/")
 }
 
 func treeEntries(client git, args []string, indexed bool, command ...string) ([]treeEntry, error) {
@@ -142,26 +184,51 @@ func treeEntries(client git, args []string, indexed bool, command ...string) ([]
 	return entries, nil
 }
 
-func worktreeFile(dir *os.Root, path string, tracked bool) (string, error) {
-	name, err := filepath.Localize(path)
-	if err != nil {
-		return "", err
+// Check ancestors before descendants so even the metadata lookup does not
+// traverse a known symlink parent. Missing parents can represent deletions.
+func checkParents(dir *os.Root, parent string, verified map[string]bool) error {
+	if parent == "." || verified[parent] {
+		return nil
 	}
+	if err := checkParents(dir, filepath.Dir(parent), verified); err != nil {
+		return err
+	}
+	info, err := dir.Lstat(parent)
+	switch {
+	case err == nil && info.Mode()&fs.ModeSymlink != 0:
+		return errors.New("a Git path has a symbolic link as a parent")
+	case err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR):
+		return err
+	}
+	verified[parent] = true
+	return nil
+}
+
+// observeFile exposes the same bytes used for identity to the review tree
+// builder. A nil writer factory is the ordinary fingerprint-only path.
+func observeFile(dir *os.Root, name string, tracked bool, destination func(int64) io.Writer) (string, fs.FileInfo, error) {
 	info, err := dir.Lstat(name)
 	switch {
 	case tracked && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)):
-		return "deleted", nil
+		return "deleted", nil, nil
 	case err != nil:
-		return "", err
+		return "", nil, err
 	case info.Mode()&fs.ModeSymlink != 0:
 		target, err := dir.Readlink(name)
-		return fmt.Sprintf("link:%x", sha256.Sum256([]byte(target))), err
+		if err == nil && destination != nil {
+			_, err = io.WriteString(destination(int64(len(target))), target)
+		}
+		return fmt.Sprintf("link:%x", sha256.Sum256([]byte(target))), info, err
 	case info.Mode().IsRegular():
-		digest, _, err := fingerprint.Regular(dir, name, info)
-		return fmt.Sprintf("file:%03o:%s", info.Mode().Perm(), digest), err
+		writer := io.Discard
+		if destination != nil {
+			writer = destination(info.Size())
+		}
+		digest, _, err := fingerprint.RegularTo(dir, name, info, writer)
+		return fmt.Sprintf("file:%03o:%s", info.Mode().Perm(), digest), info, err
 	case tracked && info.IsDir():
-		return "directory-replacing-file", nil
+		return "directory-replacing-file", nil, nil
 	default:
-		return "", errors.New("path is not a regular file or symbolic link")
+		return "", nil, errors.New("path is not a regular file or symbolic link")
 	}
 }

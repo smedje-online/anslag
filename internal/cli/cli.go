@@ -27,6 +27,7 @@ Commands:
   status   Show the status of a local Git working tree.
   trust    Manage authorisation for project verification.
   verify   Run authorised project verification commands.
+  review   Prepare, validate or show local review material.
 
 Run anslag <command> --help for more information.
 `
@@ -77,6 +78,7 @@ type invocation struct {
 	trustOnce bool
 	force     bool
 	only      string
+	review    reviewOptions
 }
 
 func parse(args []string) (invocation, string) {
@@ -105,6 +107,15 @@ func parse(args []string) (invocation, string) {
 			inv.trustOnce = true
 		case arg == "--force":
 			inv.force = true
+		case arg == "--verify":
+			inv.review.verify = true
+		case arg == "--base" || arg == "--id" || arg == "--assignment" || arg == "--show" || arg == "--validate":
+			if i+1 == len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "--") {
+				setProblem(arg + " requires a value. Run anslag review --help.")
+				continue
+			}
+			i++
+			setProblem(inv.review.set(arg, args[i]))
 		case arg == "--only" || strings.HasPrefix(arg, "--only="):
 			if onlySet {
 				setProblem("--only can be supplied only once. Run anslag verify --help.")
@@ -119,15 +130,15 @@ func parse(args []string) (invocation, string) {
 			if inv.only == "" {
 				setProblem("--only requires a verification ID. Run anslag verify --help.")
 			}
-		case (arg == "version" || arg == "status" || arg == "verify" || arg == "trust") && inv.command == "anslag":
+		case (arg == "version" || arg == "status" || arg == "verify" || arg == "trust" || arg == "review") && inv.command == "anslag":
 			inv.command = arg
 		default:
 			setProblem("Unknown command or invalid argument. Run anslag --help or use the command's --help.")
 		}
 	}
 	switch {
-	case inv.verbose && inv.command != "status" && inv.command != "verify":
-		setProblem("--verbose is only supported for status and verify. Run anslag --help.")
+	case inv.verbose && inv.command != "status" && inv.command != "verify" && inv.command != "review":
+		setProblem("--verbose is only supported for status, verify and review. Run anslag --help.")
 	case (onlySet || inv.trustOnce || inv.force) && inv.command != "verify":
 		setProblem("--only, --force and --trust-once are only supported for verify. Run anslag verify --help.")
 	case (inv.list || inv.revoke) && inv.command != "trust":
@@ -137,6 +148,7 @@ func parse(args []string) (invocation, string) {
 	case inv.command == "trust" && inv.json && !inv.help && !inv.list && !inv.revoke:
 		setProblem("Granting persistent trust requires an interactive text invocation. Run anslag trust --help.")
 	}
+	setProblem(inv.review.validate(inv.command == "review", inv.help))
 	inv.help = inv.help || inv.command == "anslag"
 	return inv, problem
 }
@@ -200,6 +212,8 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			text = trustHelp
 		case "verify":
 			text = verifyHelp
+		case "review":
+			text = reviewHelp
 		}
 		out.Data = helpResult{text}
 	case inv.command == "version":
@@ -210,6 +224,8 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		out.Data, out.Error = manageTrust(ctx, inv, stdin, stderr, interactive)
 	case inv.command == "verify":
 		out.Data, out.Error = verify(ctx, inv, stdin, stderr, interactive)
+	case inv.command == "review":
+		out.Data, out.Error = runReview(ctx, inv)
 	}
 
 	out.OK = out.Error == nil

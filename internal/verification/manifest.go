@@ -1,12 +1,10 @@
 package verification
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -18,6 +16,7 @@ import (
 
 	"github.com/smedje-online/anslag/internal/fingerprint"
 	"github.com/smedje-online/anslag/internal/gitrepo"
+	"github.com/smedje-online/anslag/internal/localstore"
 	"github.com/smedje-online/anslag/internal/project"
 )
 
@@ -66,6 +65,7 @@ type executionRecord struct {
 }
 
 type manifest struct {
+	checksum        string
 	SchemaVersion   int               `json:"schema_version"`
 	ReferenceSchema int               `json:"reference_schema_version,omitempty"`
 	RunID           string            `json:"run_id"`
@@ -100,7 +100,7 @@ func publish(dir *os.Root, data manifest) error {
 		{"manifest.json", body},
 		{"manifest.sha256", checksum},
 	} {
-		if err := writeSyncedFile(dir, file.name+".pending", file.body); err != nil {
+		if err := localstore.Write(dir, file.name+".pending", file.body); err != nil {
 			return err
 		}
 	}
@@ -110,57 +110,26 @@ func publish(dir *os.Root, data manifest) error {
 	if err := dir.Rename("manifest.sha256.pending", "manifest.sha256"); err != nil {
 		return err
 	}
-	return syncRunDirectory(dir)
-}
-
-func writeSyncedFile(dir *os.Root, name string, body []byte) error {
-	file, err := dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
-	}
-	_, writeErr := file.Write(body)
-	return errors.Join(writeErr, file.Sync(), file.Close())
-}
-
-func readArtifact(dir *os.Root, name string, limit int64) ([]byte, error) {
-	info, err := dir.Lstat(name)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() || info.Size() > limit {
-		return nil, errors.New("expected a bounded regular evidence file")
-	}
-	file, err := fingerprint.OpenRegular(dir, name, info)
-	if err != nil {
-		return nil, err
-	}
-	data, readErr := io.ReadAll(io.LimitReader(file, limit+1))
-	if err := errors.Join(readErr, file.Close()); err != nil {
-		return nil, err
-	}
-	if int64(len(data)) != info.Size() {
-		return nil, errors.New("evidence file changed while reading it")
-	}
-	return data, nil
+	return localstore.Sync(dir)
 }
 
 func readManifest(dir *os.Root, id string) (manifest, decision) {
 	if !validRunID(id) {
 		return manifest{}, semanticEvidence(id, "invalid referenced run ID")
 	}
-	run, err := openDirectory(dir, id)
+	run, err := localstore.OpenDir(dir, id, false)
 	if err != nil {
 		return manifest{}, invalidEvidence(id, err)
 	}
 	defer run.Close()
-	checksum, err := readArtifact(run, "manifest.sha256", 65)
+	checksum, err := localstore.Read(run, "manifest.sha256", 65)
 	if errors.Is(err, fs.ErrNotExist) {
 		return manifest{}, incompletePublication(id)
 	}
 	if err != nil {
 		return manifest{}, invalidEvidence(id, err)
 	}
-	body, err := readArtifact(run, "manifest.json", manifestLimit)
+	body, err := localstore.Read(run, "manifest.json", manifestLimit)
 	if err != nil {
 		return manifest{}, invalidEvidence(id, err)
 	}
@@ -168,15 +137,10 @@ func readManifest(dir *os.Root, id string) (manifest, decision) {
 		return manifest{}, invalidEvidence(id, errors.New("manifest checksum mismatch"))
 	}
 	var data manifest
-	if err := json.Unmarshal(body, &data); err != nil {
-		return manifest{}, invalidEvidence(id, errors.New("malformed manifest"))
-	}
 	// The manifest is Anslag-owned. Reject duplicate fields, alternate
 	// encodings and unknown fields instead of trusting an ambiguous record.
-	canonical, err := json.Marshal(data)
-	var compact bytes.Buffer
-	if err != nil || json.Compact(&compact, body) != nil || !bytes.Equal(canonical, compact.Bytes()) {
-		return manifest{}, invalidEvidence(id, errors.New("ambiguous manifest encoding"))
+	if err := localstore.DecodeOwned(body, &data); err != nil {
+		return manifest{}, invalidEvidence(id, errors.New("malformed or ambiguous manifest encoding"))
 	}
 	if !data.validStructure(id) {
 		return manifest{}, semanticEvidence(id, "manifest has contradictory or unsupported structure")
@@ -187,6 +151,7 @@ func readManifest(dir *os.Root, id string) (manifest, decision) {
 	if data.ReferenceSchema != currentSchema || data.State.TreeAlgorithm != gitrepo.TreeAlgorithm || !data.valid() {
 		return manifest{}, semanticEvidence(id, "manifest has contradictory or unsupported metadata")
 	}
+	data.checksum = strings.TrimSuffix(string(checksum), "\n")
 	return data, decision{}
 }
 
@@ -380,7 +345,7 @@ func (a artifact) valid(name string) bool {
 }
 
 func verifyLogs(dir *os.Root, id string, logs logArtifacts) decision {
-	run, err := openDirectory(dir, id)
+	run, err := localstore.OpenDir(dir, id, false)
 	if err != nil {
 		return invalidEvidence(id, err)
 	}
